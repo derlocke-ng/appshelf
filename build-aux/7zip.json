@@ -2,7 +2,7 @@
     "name": "7zip",
     "buildsystem": "simple",
     "build-commands": [
-        "make -C CPP/7zip/Bundles/Alone2 -f ../../cmpl_gcc.mak -j ${FLATPAK_BUILDER_N_JOBS} LDFLAGS=\"$LDFLAGS\"",
+        "make -C CPP/7zip/Bundles/Alone2 -f ../../cmpl_gcc.mak -j ${FLATPAK_BUILDER_N_JOBS} LDFLAGS=\"$LDFLAGS\" --eval='b/g/HandlerCont.o b/g/RarHandler.o: CXXFLAGS_EXTRA += -fno-devirtualize-speculatively'",
         "install -Dm755 CPP/7zip/Bundles/Alone2/b/g/7zz -t ${FLATPAK_DEST}/bin",
         "install -Dm644 DOC/License.txt DOC/copying.txt DOC/unRarLicense.txt -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/7zip"
     ],
