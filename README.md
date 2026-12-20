@@ -45,11 +45,9 @@ The included manifest is for local development. AppShelf has its own Flatpak ID,
 
 **Permissions.** AppShelf uses the network for downloads and update checks. The local Flatpak has read and write access to host files and the shared temporary directory. It can run host commands through the Flatpak service to launch apps, detect running processes and refresh desktop entries.
 
-## Testing and support
+## Testing
 
 Run [the isolated test suite](tests/README.md) with `tests/run-ui-tests.sh`. It uses temporary AppImages, a private display and a local HTTP server.
-
-Please [report AppShelf issues here](https://github.com/derlocke-ng/appshelf/issues). Include your AppShelf version, Linux distribution and steps to reproduce the problem. Remove personal paths and private download links from any logs you share.
 
 ## Credits and license
 
@@ -57,4 +55,9 @@ AppShelf builds on [Gear Lever 4.6.2](https://github.com/mijorus/gearlever/tree/
 
 [derlocke-ng](https://github.com/derlocke-ng) maintains this fork independently. The [GNU General Public License, version 3 or later](COPYING) applies to AppShelf and its changes to Gear Lever.
 
-AI assistance was used extensively for the AppShelf changes, including URL import, update handling, tests, branding, local packaging, metadata and documentation. The screenshots show the running application with sample data.
+> [!NOTE]
+> Made with the help of AI (OpenAI Codex) and tested before each release.
+> AI assistance was used extensively for the AppShelf changes, including URL import, update handling, tests, branding, local packaging, metadata and documentation. The screenshots show the running application with sample data.
+>
+> Mistakes can still happen. Please [report issues](https://github.com/derlocke-ng/appshelf/issues)
+> with the AppShelf version, Linux distribution and steps to reproduce. Remove personal paths and private download links from logs before sharing them.
