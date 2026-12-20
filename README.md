@@ -6,6 +6,7 @@
 <p align="center">Organize, download and update AppImages on Linux.</p>
 
 <p align="center">
+  <a href="https://derlocke-ng.github.io/kiwi-repo/"><img src="https://img.shields.io/badge/Kiwi%20Repo-Install%20AppShelf-39732D?style=flat-square&amp;logo=flatpak&amp;logoColor=white" alt="Install AppShelf from Kiwi Repo"></a>
   <a href="https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/derlocke-ng/appshelf/release.yml?branch=main&amp;style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;label=build" alt="Flatpak build and tests on main"></a>
   <a href="COPYING"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square" alt="GPL-3.0-or-later license"></a>
   <a href="https://github.com/derlocke-ng/appshelf/releases/latest"><img src="https://img.shields.io/github/v/release/derlocke-ng/appshelf?style=flat-square&amp;label=version&amp;color=2ea44f" alt="Latest stable version"></a>
@@ -22,22 +23,57 @@ AppShelf is an independent fork of [Gear Lever](https://github.com/mijorus/gearl
 
 ## Get AppShelf
 
-Download the **x86-64 Flatpak** and its matching `.sha256` file from the [latest GitHub release](https://github.com/derlocke-ng/appshelf/releases/latest). Open a terminal in your download folder. For version 1.0.1, run the following commands with Flatpak and the Flathub remote available.
+**[Kiwi Repo](https://derlocke-ng.github.io/kiwi-repo/) is the recommended way to install AppShelf on x86-64 Linux.** It provides signed stable releases through Flatpak. Enable automatic Flatpak updates on your desktop to keep AppShelf up to date. You still choose when to update your AppImages inside AppShelf.
+
+In your software center, open the [Kiwi Repo file](https://derlocke-ng.github.io/kiwi-repo/kiwi.flatpakrepo) and then the [AppShelf installer](https://derlocke-ng.github.io/kiwi-repo/appshelf.flatpakref). Already using a GitHub bundle? [Switch to Kiwi Repo](#switch-from-a-github-bundle).
+
+### Install from the terminal
+
+On Bluefin, Fedora Silverblue and other Flatpak desktops, these commands install AppShelf for all accounts. Each person runs it with their own permissions and settings.
 
 ```sh
-sha256sum --check appshelf-1.0.1-x86_64.flatpak.sha256
-flatpak install flathub org.gnome.Platform//50
-flatpak install --user --or-update --bundle ./appshelf-1.0.1-x86_64.flatpak
-flatpak run io.github.derlocke_ng.AppShelf
+flatpak remote-add --system --if-not-exists kiwi https://derlocke-ng.github.io/kiwi-repo/kiwi.flatpakrepo
+flatpak install --system kiwi io.github.derlocke_ng.AppShelf
 ```
 
-For future releases, download the new files, substitute the new version above and repeat the checksum and bundle installation steps. The GitHub bundle does not set up an automatic update source for AppShelf itself.
+For your account only, replace `--system` with `--user` in both commands. Use the same option when updating or switching sources.
 
-The same Flatpak works on GNOME 50 and GNOME 51 desktops. The GNOME 50 runtime provides the libraries inside the Flatpak. It can coexist with other runtime versions.
+- If Flatpak cannot find the GNOME 50 runtime, run `flatpak install flathub org.gnome.Platform//50` and retry. This runtime also works on GNOME 51 desktops.
+- To update manually, run `flatpak update --system io.github.derlocke_ng.AppShelf`. For per-user installs on desktops without automatic updates, Kiwi Repo also provides an [optional hourly timer](https://github.com/derlocke-ng/kiwi-repo#updates).
 
-Our goal is to publish AppShelf on [Flathub](https://flathub.org/) so you can install it and get updates through your software center. AppShelf isn’t listed there yet.
+### Switch from a GitHub bundle
 
-The [build workflow](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml) builds and tests an x86-64 Flatpak on pushes to `main` and pull requests. Choose a successful run on `main` and download the AppShelf artifact for a test build. The archive includes the Flatpak and a SHA-256 checksum.
+Let any downloads finish and close AppShelf. Check whether your current installation is `user` or `system` so you can switch sources without installing a second copy.
+
+```sh
+flatpak list --app --columns=application,version,origin,installation | grep -F io.github.derlocke_ng.AppShelf
+```
+
+Once [Kiwi Repo](https://derlocke-ng.github.io/kiwi-repo/) offers your version or newer, run the following commands. For a `user` installation, replace `--system` with `--user` throughout.
+
+```sh
+flatpak remote-add --system --if-not-exists kiwi https://derlocke-ng.github.io/kiwi-repo/kiwi.flatpakrepo
+flatpak install --system --reinstall kiwi io.github.derlocke_ng.AppShelf
+flatpak info --system --show-origin io.github.derlocke_ng.AppShelf
+```
+
+The last command should print `kiwi`. Your preferences and AppImage update sources stay in place.
+
+<details>
+<summary>Alternative download from GitHub (manual updates)</summary>
+
+Download the **x86-64 Flatpak** and its matching `.sha256` file from the [latest GitHub release](https://github.com/derlocke-ng/appshelf/releases/latest). For version 1.0.1, run these commands in your download folder.
+
+```sh
+sha256sum --check appshelf-1.0.1-x86_64.flatpak.sha256 &&
+flatpak install --system --or-update --bundle ./appshelf-1.0.1-x86_64.flatpak
+```
+
+Repeat with the new files for each release. A standalone bundle does not configure automatic updates.
+
+</details>
+
+We also plan to publish AppShelf on [Flathub](https://flathub.org/).
 
 ## Add an AppImage
 
@@ -80,6 +116,8 @@ The Flatpak build compiles 7-Zip, DwarFS and the SquashFS extractor from pinned 
 For native packages, Meson installs the `get_appimage_offset` helper alongside `appshelf`. The external tools for inspecting and extracting images include `7zz`, `dwarfsck`, `dwarfsextract`, `unsquashfs`, `readelf`, `strings` and `file`.
 
 ## Testing
+
+The [build workflow](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml) builds and tests an x86-64 Flatpak on pushes to `main` and pull requests. Choose a successful run on `main` and download the AppShelf artifact for a test build. The archive includes the Flatpak and a SHA-256 checksum.
 
 Run [the isolated test suite](tests/README.md) with `tests/run-ui-tests.sh`. It uses temporary AppImages, a private display and a local HTTP server.
 
