@@ -15,6 +15,17 @@ AppShelf is an independent fork of [Gear Lever](https://github.com/mijorus/gearl
 
 ## Get AppShelf
 
+Download the **x86-64 Flatpak** and its matching `.sha256` file from the [latest GitHub release](https://github.com/derlocke-ng/appshelf/releases/latest). Open a terminal in your download folder. For version 0.1.1, run the following commands with Flatpak and the Flathub remote available.
+
+```sh
+sha256sum --check appshelf-0.1.1-x86_64.flatpak.sha256
+flatpak install flathub org.gnome.Platform//50
+flatpak install --user --or-update --bundle ./appshelf-0.1.1-x86_64.flatpak
+flatpak run io.github.derlocke_ng.AppShelf
+```
+
+For future releases, download the new files, substitute the new version above and repeat the checksum and bundle installation steps. The GitHub bundle does not set up an automatic update source for AppShelf itself.
+
 Our goal is to publish AppShelf on [Flathub](https://flathub.org/) so you can install it and get updates through your software center. AppShelf isn’t listed there yet.
 
 The [build workflow](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml) builds and tests an x86-64 Flatpak on pushes to `main` and pull requests. Choose a successful run on `main` and download the AppShelf artifact for a test build. The archive includes the Flatpak and a SHA-256 checksum.

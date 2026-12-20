@@ -36,6 +36,9 @@ jobs:
               raise SystemExit("The latest AppStream release must match meson.build")
           if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != "v" + version:
               raise SystemExit("The tag must match v" + version)
+          notes = ["".join(p.itertext()) for p in release.findall("description/p")]
+          notes.append("[Installation instructions and permissions](https://github.com/derlocke-ng/appshelf#get-appshelf)")
+          Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text("\n\n".join(notes) + "\n")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print(f"version={version}", file=out)
               print("prerelease=" + str(release.get("type") == "development").lower(), file=out)
@@ -72,6 +75,7 @@ jobs:
           path: |
             ${{ runner.temp }}/appshelf-*.flatpak
             ${{ runner.temp }}/appshelf-*.flatpak.sha256
+            ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
           retention-days: 14
 
@@ -93,4 +97,4 @@ jobs:
           sha256sum --check appshelf-*.flatpak.sha256
           gh release create "$GITHUB_REF_NAME" appshelf-*.flatpak appshelf-*.flatpak.sha256 \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "AppShelf $GITHUB_REF_NAME" \
-            --prerelease="$PRERELEASE" --generate-notes
+            --prerelease="$PRERELEASE" --notes-file release-notes.md

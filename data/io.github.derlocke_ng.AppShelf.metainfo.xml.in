@@ -36,8 +36,10 @@
         </screenshot>
     </screenshots>
     <releases>
-        <release type="development" version="0.1.1" date="2026-12-20">
+        <release type="stable" version="0.1.1" date="2026-12-20">
             <description>
+                <p>This first stable release of AppShelf builds on Gear Lever 4.6.2 by Lorenzo Paderi and the Gear Lever contributors.</p>
+                <p>Download an AppImage from a direct link and review it before adding it to your app menu. Update one app or queue several, then keep browsing or close the window while the downloads finish.</p>
                 <p>Repeated update checks reuse GitHub release information for ten minutes. When GitHub limits requests, you can see when to try again and continue updating apps from other sources.</p>
             </description>
         </release>
