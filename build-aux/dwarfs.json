@@ -24,8 +24,8 @@
         },
         {
             "type": "archive",
-            "url": "https://github.com/nemtrif/utfcpp/archive/refs/tags/v4.0.9.tar.gz",
-            "sha256": "397a9a2a6ed5238f854f490b0177b840abc6b62571ec3e07baa0bb94d3f14d5a",
+            "url": "https://github.com/nemtrif/utfcpp/archive/refs/tags/v5.0.1.tar.gz",
+            "sha256": "e9f2bf7fa5f6a0729cbdb9084658951a05016962c223924b956b1f0f1f607942",
             "dest": "deps/utfcpp"
         },
         {
@@ -45,15 +45,15 @@
             "name": "boost",
             "buildsystem": "simple",
             "build-commands": [
-                "./bootstrap.sh --prefix=${FLATPAK_DEST} --with-libraries=chrono,filesystem,program_options,process,system",
+                "./bootstrap.sh --prefix=${FLATPAK_DEST} --with-libraries=chrono,filesystem,program_options,process",
                 "./b2 -j${FLATPAK_BUILDER_N_JOBS} variant=release link=static cxxflags=-fPIC install"
             ],
             "cleanup": ["/include", "/lib/cmake", "/lib/*.a"],
             "sources": [
                 {
                     "type": "archive",
-                    "url": "https://archives.boost.io/release/1.87.0/source/boost_1_87_0.tar.bz2",
-                    "sha256": "af57be25cb4c4f4b413ed692fe378affb4352ea50fbe294a11ef548f4d527d89"
+                    "url": "https://archives.boost.io/release/1.93.0/source/boost_1_93_0.tar.bz2",
+                    "sha256": "f398a9271c363c7a6bb51f57734db9226dd8a89be2bad6792ba906c9e5b0febb"
                 }
             ]
         }
