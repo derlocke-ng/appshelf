@@ -22,12 +22,41 @@ if ISOLATED:
     gettext.install('gearlever')
     Gio.Resource.load(str(Path.home() / 'gearlever.gresource'))._register()
 
+    from src.lib import terminal
     from src.lib.ini_config import Config
     from src.main import GearleverApplication
     from src.models.GithubUpdater import GithubRateLimitError
     from src.models.Settings import Settings
     from src.models.StaticFileUpdater import StaticFileUpdater
     from src.providers.providers_list import appimage_provider
+
+
+@unittest.skipUnless(ISOLATED, 'Run tests/run-ui-tests.sh to generate the AppImages')
+class ExtractionTests(unittest.TestCase):
+    def check_extraction(self, filename, magic, helpers):
+        image = Path('releases', filename).resolve()
+        offset = int(terminal.sandbox_sh(['get_appimage_offset', str(image)]))
+        with image.open('rb') as file:
+            self.assertEqual(file.read(4), b'\x7fELF')
+            file.seek(offset)
+            self.assertEqual(file.read(len(magic)), magic)
+
+        app = appimage_provider.create_list_element_from_file(Gio.File.new_for_path(str(image)))
+        # Run the actual helpers. A successful unsquashfs fallback would
+        # otherwise hide a broken or missing 7zz binary.
+        with patch.object(terminal, 'sandbox_sh', wraps=terminal.sandbox_sh) as run:
+            appimage_provider.refresh_data(app)
+        self.assertEqual([call.args[0][0] for call in run.call_args_list], helpers)
+        self.assertEqual((app.name, app.version), ('Beta', '2.0.0'))
+        self.assertEqual(Path(app.extracted.icon_file.get_path()).read_bytes(),
+                         Path('AppDir/fixture.png').read_bytes())
+
+    def test_squashfs_with_7zz(self):
+        self.check_extraction('Beta-2.0.0.AppImage', b'hsqs', ['dwarfsck', '7zz', '7zz'])
+
+    @unittest.skipUnless(Path('releases/DwarFS.AppImage').is_file(), 'Requires mkdwarfs on the host')
+    def test_dwarfs_with_elf_offset(self):
+        self.check_extraction('DwarFS.AppImage', b'DWARFS', ['dwarfsck', 'dwarfsextract'])
 
 
 class Releases(SimpleHTTPRequestHandler):

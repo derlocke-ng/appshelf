@@ -65,8 +65,15 @@ jobs:
           sha256sum "$bundle" > "$bundle.sha256"
           flatpak install --user --noninteractive --bundle "./$bundle"
 
-      - name: Run isolated update and import tests
-        run: dbus-run-session -- tests/run-ui-tests.sh
+      - name: Run isolated extraction, update and import tests
+        run: |
+          # Only the test fixture needs a writer. The bundle contains the
+          # reader and extractor built from source in the preceding step.
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          "$brew" install dwarfs
+          export PATH="$("$brew" --prefix dwarfs)/bin:$PATH"
+          command -v mkdwarfs
+          dbus-run-session -- tests/run-ui-tests.sh
 
       - name: Upload the tested Flatpak
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

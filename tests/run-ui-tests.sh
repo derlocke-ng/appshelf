@@ -38,6 +38,13 @@ EOF
     done
 done
 
+# Build the same metadata behind the ELF runtime using the host's DwarFS
+# writer. Only the reader and extractor are needed inside the Flatpak.
+if command -v mkdwarfs >/dev/null; then
+    mkdwarfs --log-level=error --header="$stage/runtime" -i "$stage/AppDir" \
+        -o "$stage/releases/DwarFS.AppImage"
+fi
+
 # No access to the user's apps, display, session bus or external network.
 # Broadway gives GTK a private display without requiring an X server.
 flatpak run --sandbox --die-with-parent --unshare=network --command=sh --filesystem="$stage:ro" \

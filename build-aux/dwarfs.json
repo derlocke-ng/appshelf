@@ -1,0 +1,61 @@
+{
+    "name": "dwarfs",
+    "buildsystem": "simple",
+    "build-commands": [
+        "sh build-dwarfs.sh"
+    ],
+    "sources": [
+        {
+            "type": "archive",
+            "url": "https://github.com/mhx/dwarfs/releases/download/v0.15.10/dwarfs-0.15.10.tar.xz",
+            "sha256": "036109bc210b5afa593a005f798918aacdd412a3d9dbf703bed2e70477454027"
+        },
+        {
+            "type": "archive",
+            "url": "https://github.com/ericniebler/range-v3/archive/refs/tags/0.12.0.tar.gz",
+            "sha256": "015adb2300a98edfceaf0725beec3337f542af4915cec4d0b89fa0886f4ba9cb",
+            "dest": "deps/range-v3"
+        },
+        {
+            "type": "archive",
+            "url": "https://github.com/greg7mdp/parallel-hashmap/archive/refs/tags/v2.0.0.tar.gz",
+            "sha256": "4f462f51a3468166ea4cf87c80e001dc1999093264cf55cbda3492ca39a7730b",
+            "dest": "deps/parallel-hashmap"
+        },
+        {
+            "type": "archive",
+            "url": "https://github.com/nemtrif/utfcpp/archive/refs/tags/v4.0.9.tar.gz",
+            "sha256": "397a9a2a6ed5238f854f490b0177b840abc6b62571ec3e07baa0bb94d3f14d5a",
+            "dest": "deps/utfcpp"
+        },
+        {
+            "type": "archive",
+            "url": "https://github.com/nlohmann/json/releases/download/v3.12.0/include.zip",
+            "sha256": "b8cb0ef2dd7f57f18933997c9934bb1fa962594f701cd5a8d3c2c80541559372",
+            "dest": "deps/json",
+            "strip-components": 0
+        },
+        {
+            "type": "file",
+            "path": "build-dwarfs.sh"
+        }
+    ],
+    "modules": [
+        {
+            "name": "boost",
+            "buildsystem": "simple",
+            "build-commands": [
+                "./bootstrap.sh --prefix=${FLATPAK_DEST} --with-libraries=chrono,filesystem,program_options,process,system",
+                "./b2 -j${FLATPAK_BUILDER_N_JOBS} variant=release link=static cxxflags=-fPIC install"
+            ],
+            "cleanup": ["/include", "/lib/cmake", "/lib/*.a"],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://archives.boost.io/release/1.87.0/source/boost_1_87_0.tar.bz2",
+                    "sha256": "af57be25cb4c4f4b413ed692fe378affb4352ea50fbe294a11ef548f4d527d89"
+                }
+            ]
+        }
+    ]
+}

@@ -5,6 +5,13 @@
 <h1 align="center">AppShelf</h1>
 <p align="center">Organize, download and update AppImages on Linux.</p>
 
+<p align="center">
+  <a href="https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/derlocke-ng/appshelf/release.yml?branch=main&amp;style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;label=build" alt="Flatpak build and tests on main"></a>
+  <a href="COPYING"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square" alt="GPL-3.0-or-later license"></a>
+  <a href="https://github.com/derlocke-ng/appshelf/releases/latest"><img src="https://img.shields.io/github/v/release/derlocke-ng/appshelf?style=flat-square&amp;label=version&amp;color=2ea44f" alt="Latest stable version"></a>
+  <a href="https://paypal.me/derlockeNG"><img src="https://img.shields.io/badge/PayPal-support%20the%20work-0070ba?style=flat-square&amp;logo=paypal&amp;logoColor=white" alt="Support derlocke-ng on PayPal"></a>
+</p>
+
 AppShelf is an independent fork of [Gear Lever](https://github.com/mijorus/gearlever) by **Lorenzo Paderi** and the [Gear Lever contributors](https://github.com/mijorus/gearlever/graphs/contributors). It adds direct downloads, a shared update queue and background progress.
 
 <p align="center">
@@ -54,13 +61,15 @@ AppShelf uses Python, GTK 4 and libadwaita. Install Git, Flatpak and Flatpak Bui
 git clone https://github.com/derlocke-ng/appshelf.git
 cd appshelf
 flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
-flatpak-builder --user --install --force-clean build/ io.github.derlocke_ng.AppShelf.json
+flatpak-builder --user --jobs=2 --install --force-clean build/ io.github.derlocke_ng.AppShelf.json
 flatpak run io.github.derlocke_ng.AppShelf
 ```
 
 AppShelf has its own Flatpak ID, preferences and update sources. You can keep Gear Lever installed. Both apps can change the same AppImages and launchers, so let one finish before using the other to update the same file.
 
 **Permissions.** AppShelf uses the network for downloads and update checks. The local Flatpak has read and write access to host files and the shared temporary directory. It can run host commands through the Flatpak service to launch apps, detect running processes and refresh desktop entries.
+
+The development build compiles 7-Zip, DwarFS and the SquashFS extractor from pinned sources. The first build also downloads and compiles the Boost libraries used by DwarFS. Two parallel jobs keep memory usage down on smaller machines.
 
 ## Testing
 

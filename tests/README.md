@@ -6,6 +6,10 @@ checkout in a private home with a GTK Broadway display, an isolated network
 and a local HTTP server. The tests use temporary AppImages and mock host
 commands and notifications. They do not update your installed applications.
 
+The runner checks that the packaged `7zz` reads SquashFS metadata. Install
+`mkdwarfs` on the host to also test the packaged `dwarfsck` and
+`dwarfsextract` against a DwarFS AppImage with an ELF header.
+
 ## Legacy CLI tests
 
 The separate `test_cli.py` suite is disabled by default. It runs
