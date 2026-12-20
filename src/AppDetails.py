@@ -3,7 +3,6 @@ import hashlib
 import os
 import traceback
 import platform
-import shlex
 from typing import Optional
 from gi.repository import Gtk, GObject, Adw, Gdk, Gio, Pango, GLib
 
@@ -28,7 +27,7 @@ class AppDetails(Gtk.ScrolledWindow):
     __gsignals__ = {
         "uninstalled-app": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
         "installation-ended": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
-        "source-changed": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
+        "update-invalidated": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
     }
 
     UPDATE_BTN_LABEL = _('Update')
@@ -636,6 +635,9 @@ class AppDetails(Gtk.ScrolledWindow):
             return
 
         manager.el.is_updatable_from_url = available
+        if not available and error is None:
+            # A newer check can supersede an earlier Update all result.
+            self.emit('update-invalidated', manager.el.file_path)
         if isinstance(error, GithubRateLimitError):
             label = str(error)
         elif error:
@@ -675,7 +677,7 @@ class AppDetails(Gtk.ScrolledWindow):
             else:
                 if Config.get_app_update_config(self.app_list_element).get('manager'):
                     Config.delete_app_update_config(self.app_list_element)
-                    self.emit('source-changed', self.app_list_element.file_path)
+                    self.emit('update-invalidated', self.app_list_element.file_path)
 
                 self.update_manager = UpdateManagerChecker.check_url_for_app(el=self.app_list_element)
 
@@ -703,7 +705,11 @@ class AppDetails(Gtk.ScrolledWindow):
                 self.update_url_group.set_description(self.UPDATE_INFO_NOT_EMBEDDED)
 
             self.update_url_save_btn.set_sensitive(False)
-            self.check_updates()
+            # A newly selected provider has no saved settings yet. Checking
+            # it with the previous provider's fields can give a false result.
+            if self.update_manager.embedded or self.update_manager.name == Config.get_app_update_config(
+                    self.app_list_element).get('manager'):
+                self.check_updates()
 
     def on_update_form_rows_change(self, *args):
         self.update_url_save_btn.set_sensitive(True)
@@ -746,7 +752,7 @@ class AppDetails(Gtk.ScrolledWindow):
 
         if not manager.embedded:
             Config.set_app_update_config(manager.el, manager, form_config)
-            self.emit('source-changed', manager.el.file_path)
+            self.emit('update-invalidated', manager.el.file_path)
 
         self.on_app_update_url_success()
         self.check_updates()
@@ -851,7 +857,6 @@ class AppDetails(Gtk.ScrolledWindow):
 
             key = k.get_text().strip()
             value = v.get_text().strip()
-            value = shlex.quote(value)
 
             if key:
                 self.app_list_element.env_variables.append(f'{key}={value}')

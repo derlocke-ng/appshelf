@@ -5,6 +5,7 @@ from typing import Dict, List, Optional
 
 
 from .models.Settings import Settings
+from .preferences import selected_appimage_folder
 from .lib.utils import get_element_without_overscroll, gio_copy
 from .lib.constants import APP_ID, RESOURCE_PATH, APP_DATA
 
@@ -58,8 +59,9 @@ class WelcomeScreen(Adw.Dialog):
         pages = [el.get_object('target') for el in [first_page, second_page, third_page, last_page]]
         [self.carousel.append(el) for el in pages]
 
-        location_label = second_page.get_object('location-label')
-        location_label.set_label(location_label.get_label().replace('{location}', '~/AppImages'))
+        self.location_label = second_page.get_object('location-label')
+        self.location_template = self.location_label.get_label()
+        self.update_location_label(Settings.settings.get_string('appimages-default-folder'))
         last_page.get_object('close-window').connect('clicked', lambda w: self.close())
 
         self.left_button.connect('clicked', lambda w: self.carousel.scroll_to(get_element_without_overscroll(pages, int(self.carousel.get_position()) - 1), True))
@@ -100,18 +102,14 @@ class WelcomeScreen(Adw.Dialog):
         launcher = Gtk.FileLauncher.new(gfile)
         launcher.launch()
 
-    def on_select_default_location_response(self, dialog, result):
-        try:
-            selected_file = dialog.select_folder_finish(result)
-        except Exception as e:
-            logging.error(str(e))
-            return
+    def update_location_label(self, path):
+        self.location_label.set_label(self.location_template.replace('{location}', GLib.markup_escape_text(path)))
 
-        if selected_file.query_exists() and selected_file.get_path().startswith(GLib.get_home_dir()):
-            Settings.settings.set_string('appimages-default-folder', selected_file.get_path())
-            # state.set__('appimages-default-folder', selected_file.get_path())
-        else:
-            raise InternalError(_('The folder must be in your home directory'))
+    def on_select_default_location_response(self, dialog, result):
+        path = selected_appimage_folder(self, dialog, result)
+        if path:
+            Settings.settings.set_string('appimages-default-folder', path)
+            self.update_location_label(path)
 
     def on_default_localtion_btn_clicked(self, widget):
         dialog = Gtk.FileDialog(title=_('Select a folder'), modal=True)

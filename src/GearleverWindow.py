@@ -93,7 +93,7 @@ class GearleverWindow(Adw.Window):
         self.app_details.connect('installation-ended', self.on_installation_ended)
 
         self.installed_apps_list = InstalledAppsList(self.update_queue)
-        self.app_details.connect('source-changed', lambda _, path: self.installed_apps_list.invalidate(path))
+        self.app_details.connect('update-invalidated', lambda _, path: self.installed_apps_list.invalidate(path))
         self.installed_apps_list.refresh_list()
         self.installed_apps_list.connect('update-all', self.on_update_all_event)
 

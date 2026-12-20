@@ -15,6 +15,12 @@ subdir('data')
 subdir('src')
 subdir('po')
 
+install_data('build-aux/get_appimage_offset.sh',
+  install_dir: get_option('bindir'),
+  rename: 'get_appimage_offset',
+  install_mode: 'rwxr-xr-x',
+)
+
 install_data('COPYING', install_dir: join_paths(get_option('datadir'), 'licenses', 'io.github.derlocke_ng.AppShelf'))
 
 gnome.post_install(

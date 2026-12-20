@@ -73,6 +73,12 @@ jobs:
           git diff --cached --binary > "$RUNNER_TEMP/release.patch"
           mkdir "$RUNNER_TEMP/source"
           git archive "$tree" | tar -xf - -C "$RUNNER_TEMP/source"
+          # The published manifest pins a stable release. Build this run's
+          # exact tree, including any version bump, in the disposable copy.
+          manifest="$RUNNER_TEMP/source/io.github.derlocke_ng.AppShelf.json"
+          jq -e 'select(.modules[-1].name == "appshelf") |
+            .modules[-1].sources = [{"type":"dir","path":"./"}]' "$manifest" > "$manifest.tmp"
+          mv "$manifest.tmp" "$manifest"
           cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install Flatpak Builder and GNOME 50

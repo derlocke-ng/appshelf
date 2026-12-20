@@ -4,6 +4,7 @@ import platform
 import re
 import tempfile
 from abc import ABC, abstractmethod
+from fnmatch import fnmatchcase
 from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Optional, Callable
@@ -27,8 +28,47 @@ class UpdateManager(ABC):
     handles_embedded: Optional[str] = None
     el: 'AppImageListElement | None' = None
     system_arch = platform.machine()
-    is_x86 = re.compile(r'(\-|\_|\.)x86(\-|\_|\.)')
-    is_arm = re.compile(r'(\-|\_|\.)(arm64|aarch64|armv7l)(\-|\_|\.)')
+    _architecture = re.compile(r'(?:^|[-_. ])(x86[_-]64|amd64|x64|arm64|aarch64|armv7l?|i[3-6]86)(?=$|[-_. ])', re.I)
+    _appimage_ext = re.compile(r'\.appimage(?=(?:\.zsync)?$)', re.I)
+
+    def _select_asset(self, assets, pattern, tag=None):
+        matches = self._matching_assets(assets, pattern, tag)
+        return matches[0] if len(matches) == 1 else None
+
+    def _matching_assets(self, assets, pattern, tag=None):
+        """Return the best candidates, keeping ambiguity distinct from no match."""
+        if not pattern:
+            return []
+
+        # Keep project names case-sensitive. Only the extension varies between
+        # .AppImage, .appimage and other common spellings.
+        normalized = self._appimage_ext.sub('.AppImage', pattern)
+        candidates = []
+        for asset in assets:
+            name = asset['name']
+            if not fnmatchcase(self._appimage_ext.sub('.AppImage', name), normalized):
+                continue
+            native = False
+            if any(char in pattern for char in '*?['):
+                arch = self._architecture.search(name)
+                if arch:
+                    aliases = {'amd64': 'x86_64', 'x64': 'x86_64', 'arm64': 'aarch64', 'armv7': 'armv7l'}
+                    machine = arch[1].lower().replace('-', '_')
+                    if aliases.get(machine, machine) != aliases.get(self.system_arch, self.system_arch):
+                        continue
+                    native = True
+            candidates.append((native, fnmatchcase(name, pattern), asset))
+
+        if not candidates:
+            return []
+        best = max(item[:2] for item in candidates)
+        matches = [item[2] for item in candidates if item[:2] == best]
+        if len(matches) > 1 and tag and normalized.count('*') == 1:
+            names = {normalized.replace('*', version) for version in (tag, tag.removeprefix('v'))}
+            versioned = [a for a in matches if self._appimage_ext.sub('.AppImage', a['name']) in names]
+            if versioned:
+                return versioned
+        return matches
 
     def __init__(self, el, embedded: Optional[str]=None) -> None:
         self.el = el

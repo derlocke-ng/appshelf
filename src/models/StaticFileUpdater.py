@@ -38,7 +38,25 @@ class StaticFileUpdater(UpdateManager):
             return response.headers
 
     @classmethod
+    def size_differs(cls, local_path, url, reported_size=None):
+        # Some Forgejo releases report zero even for complete, nonempty files.
+        # Only make an extra request when the release API has no usable size.
+        if not isinstance(reported_size, int) or reported_size <= 0:
+            headers = cls.get_url_headers(url)
+            if headers.get('Content-Encoding', 'identity').lower() != 'identity':
+                return False
+            length = headers.get('Content-Length', '')
+            if not length.isdecimal():
+                return False
+            reported_size = int(length)
+        return reported_size > 0 and reported_size != os.path.getsize(local_path)
+
+    @classmethod
     def get_zsync_header(cls, url):
+        return cls._zsync_metadata(url)[0]
+
+    @classmethod
+    def _zsync_metadata(cls, url):
         # Only the initial text section is needed, not the binary block checksums.
         with requests.get(url, stream=True, timeout=cls.REQUEST_TIMEOUT) as response:
             response.raise_for_status()
@@ -50,13 +68,15 @@ class StaticFileUpdater(UpdateManager):
                 if len(header) >= 65536:
                     raise ValueError(_('Invalid zsync header'))
 
-        return bytes(header).replace(b'\r\n', b'\n').split(b'\n\n', 1)[0].decode('utf-8', errors='replace')
+        text = bytes(header).replace(b'\r\n', b'\n').split(b'\n\n', 1)[0].decode('utf-8', errors='replace')
+        # Relative URLs belong to the descriptor's location after redirects.
+        return text, cls._zsync_target(url, text, response.url)
 
     @staticmethod
-    def _zsync_target(url, header):
+    def _zsync_target(url, header, base_url=None):
         match = re.search(r'^URL:[ \t]*(.+)$', header, re.MULTILINE)
         if match:
-            return urljoin(url, match.group(1).strip())
+            return urljoin(base_url or url, match.group(1).strip())
         parsed = urlsplit(url)
         return parsed._replace(path=parsed.path.removesuffix('.zsync')).geturl()
 
@@ -66,11 +86,13 @@ class StaticFileUpdater(UpdateManager):
         if not url:
             raise ValueError(_('Missing download URL'))
 
-        # A plain asset URL is already the binary. Only zsync| metadata
-        # requires a separate request to resolve the actual download URL.
-        if self.embedded and self.embedded.startswith(self.handles_embedded):
-            url = self._zsync_target(url, self.get_zsync_header(url))
+        if self._is_zsync(url):
+            url = self._zsync_metadata(url)[1]
         return self._download_url(url, status_update_cb)
+
+    def _is_zsync(self, url):
+        return (urlsplit(url).path.endswith('.zsync') or
+                bool(self.embedded and self.embedded.startswith(self.handles_embedded)))
 
     def get_embedded_url(self):
         if self.embedded:
@@ -85,17 +107,14 @@ class StaticFileUpdater(UpdateManager):
         if not url:
             return False
 
-        if self.embedded and self.embedded.startswith(self.handles_embedded):
-            header = self.get_zsync_header(url)
+        if self._is_zsync(url):
+            header, url = self._zsync_metadata(url)
             match = re.search(r'SHA-1:\s*([0-9a-f]{40})', header)
             if match:
                 curr_version_hash = get_file_hash(Gio.File.new_for_path(self.el.file_path), alg='sha1')
                 return match.group(1) != curr_version_hash
-            url = self._zsync_target(url, header)
 
-        headers = self.get_url_headers(url)
-        size = int(headers.get('Content-Length', 0))
-        return size > 0 and size != os.path.getsize(self.el.file_path)
+        return self.size_differs(self.el.file_path, url)
 
     def load_form_rows(self):
         url = self.get_config().get('url', '')

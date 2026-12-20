@@ -138,7 +138,6 @@ class MultiInstall(Gtk.ScrolledWindow):
             if el.installed_status is InstalledStatus.INSTALLED:
                 continue
 
-            el.set_trusted()
             appimage_provider.install_file(el)
 
         self.emit('go-back', True)

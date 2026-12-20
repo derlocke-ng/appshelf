@@ -1,4 +1,5 @@
 import logging
+import subprocess
 from .lib.terminal import sandbox_sh
 from .lib.constants import UPDATES_AVAILABLE_LABEL, ONE_UPDATE_AVAILABLE_LABEL
 from .providers.AppImageProvider import AppImageProvider
@@ -30,8 +31,16 @@ class BackgroudUpdatesFetcher():
 
             expire_time = 1000 * 60 * 10
             open_label = _('Open') + ' AppShelf'
-            result = sandbox_sh(['notify-send', content, f'--action={open_label}', f'--expire-time={expire_time}'])
-            if result == '0':
+            try:
+                result = sandbox_sh(
+                    ['notify-send', content, f'--action=open={open_label}', f'--expire-time={expire_time}'],
+                    error_quiet=True,
+                )
+            except (OSError, subprocess.SubprocessError) as error:
+                logging.warning('Could not send update notification: %s', error)
+                print(content)
+                return
+            if result in ('open', '0', '1'):
                 sandbox_sh(['appshelf'])
         else:
             logging.warn('No available updates found')

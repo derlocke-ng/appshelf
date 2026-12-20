@@ -2,12 +2,11 @@ import logging
 import requests
 import os
 import re
-import fnmatch
 from threading import Lock
 from math import ceil
 from time import localtime, strftime, time
 from gi.repository import Adw, Gio
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from ..lib.utils import get_file_hash
 from ..lib import json_config
@@ -76,6 +75,7 @@ class GithubUpdater(UpdateManager):
         super().__init__(embedded=embedded, el=el)
         self.repo_url_row = None
         self.repo_filename_row = None
+        self.release_tag_row = None
         self.allow_prereleases_row = None
 
     def migrate_v2(self):
@@ -207,82 +207,42 @@ class GithubUpdater(UpdateManager):
                 'username': repo[0],
                 'repo': repo[1], 
                 'filename': config.get('repo_filename'),
+                'release': config.get('release_tag'),
             }
         
         if not update_data:
             return
         
-        allow_prereleases = self.does_allow_prereleases()
-
         rel_url = '/'.join([
-            'https://api.github.com/repos',
-            update_data["username"],
-            update_data["repo"],
-            'releases',
+            'https://api.github.com/repos', update_data['username'], update_data['repo'], 'releases',
         ])
-
-        if not allow_prereleases:
-            rel_url += '/latest'
-
-        rel_data = self._get_release_data(rel_url)
-        if not allow_prereleases:
-            rel_data = [rel_data]
-
-        release = None
-
-        possible_targets = []
-        tmp_target_file = None
-
-        for release in rel_data:
-            found = False
-
-            if not allow_prereleases and release['draft']:
-                continue
-
-            for asset in release['assets']:
-                if fnmatch.fnmatch(asset['name'], update_data['filename']):
-                    found = True
-                    possible_targets.append(asset)
-                    if self.embedded:
-                        break
-
-            if found:
-                break
-
-        if not release:
-            return
-
-        if len(possible_targets) == 1:
-            tmp_target_file = possible_targets[0]
+        channel = update_data.get('release') or ('latest-all' if self.does_allow_prereleases() else 'latest')
+        if channel in ('latest-all', 'latest-pre'):
+            releases = self._get_release_data(rel_url)
         else:
-            logging.info(f'found {len(possible_targets)} possible file targets')
-            
-            for t in possible_targets:
-                logging.info(' - ' + t['name'])
+            suffix = 'latest' if channel in ('latest', '*') else 'tags/' + quote(channel, safe='')
+            releases = [self._get_release_data(f'{rel_url}/{suffix}')]
 
-            # Check possible differences with system architecture in file name
-            if self.system_arch == 'x86_64':
-                for t in possible_targets:
-                    if self.is_x86.search(t['name']) or not self.is_arm.search(t['name']):
-                        tmp_target_file = t
-                        logging.info('found possible target: ' + t['name'])
-                        break
+        for release in releases:
+            if release.get('draft') or (channel == 'latest-pre' and not release.get('prerelease')):
+                continue
+            assets = release['assets']
+            matches = self._matching_assets(assets, update_data['filename'], release.get('tag_name'))
+            if not matches:
+                continue
+            if len(matches) > 1:
+                # Falling through to an older release can offer a downgrade.
+                return None
+            match = matches[0]
+            if not match['name'].endswith('.zsync'):
+                return {'asset': match, 'zsync': None}
 
-        if not tmp_target_file:
-            logging.debug(f'No matching assets found from {rel_url}')
-            return
-
-        is_zsync = self.embedded and tmp_target_file['name'].endswith('.zsync')
-        target_file = re.sub(r'\.zsync$', '', tmp_target_file['name'])
-
-        for asset in release['assets']:
-            if asset['name'] == target_file:
-                logging.debug(f'Found 1 matching asset: {asset["name"]}')
-
-                if is_zsync:
-                    return {'asset': asset, 'zsync': tmp_target_file}
-
-                return {'asset': asset, 'zsync': None}
+            # A zsync descriptor and its binary must be from the same release.
+            target = match['name'].removesuffix('.zsync')
+            for asset in assets:
+                if asset['name'] == target:
+                    return {'asset': asset, 'zsync': match if self.embedded else None}
+            return None
 
     def is_update_available(self):
         if not self.el:
@@ -324,17 +284,20 @@ class GithubUpdater(UpdateManager):
         config = self.get_config()
         repo = config.get('repo', '')
         filename = config.get('repo_filename', '')
+        tag = config.get('release_tag', '')
 
         if self.embedded:
             url_data = self.get_embedded_data()
             if url_data:
                 repo = '/'.join([url_data['username'], url_data['repo']])
                 filename = url_data['filename']
+                if url_data['release'] not in ('latest', 'latest-pre', 'latest-all', '*'):
+                    tag = url_data['release']
 
         self.repo_url_row = AdwEntryRowDefault(
             icon_name='gl-git',
             sensitive=(not self.embedded),
-            title=('Username/Repo')
+            title=_('Owner/repository or GitHub URL')
         )
 
         self.repo_filename_row = AdwEntryRowDefault(
@@ -349,22 +312,31 @@ class GithubUpdater(UpdateManager):
         if repo:
             self.repo_url_row.set_text(repo)
         
+        self.release_tag_row = AdwEntryRowDefault(
+            title=_('Release tag (leave blank for latest)'),
+            sensitive=(not self.embedded),
+            text=tag,
+        )
         self.allow_prereleases_row = Adw.SwitchRow(
             title=_('Allow pre-releases'),
-            sensitive=(not self.embedded),
+            sensitive=(not self.embedded and not tag),
             active=self.does_allow_prereleases()
         )
+        self.release_tag_row.connect('changed', lambda row: self.allow_prereleases_row.set_sensitive(
+            not self.embedded and not row.get_text().strip()))
 
         return [
             self.repo_url_row, 
             self.repo_filename_row,
+            self.release_tag_row,
             self.allow_prereleases_row
         ]
 
     def get_config_from_form(self):
         allow_prereleases = False
-        repo = None
-        repo_filename = None
+        repo = ''
+        repo_filename = ''
+        tag = self.release_tag_row.get_text().strip() if self.release_tag_row else ''
 
         if self.allow_prereleases_row:
             allow_prereleases = self.allow_prereleases_row.get_active()
@@ -375,12 +347,37 @@ class GithubUpdater(UpdateManager):
         if self.repo_filename_row:
             repo_filename = self.repo_filename_row.get_text().strip()
 
-        return {
+        if repo.startswith('https://'):
+            parsed = urlsplit(repo)
+            parts = parsed.path.strip('/').split('/')
+            if parsed.netloc.lower() == 'github.com' and len(parts) >= 2:
+                download = len(parts) >= 6 and parts[2:4] == ['releases', 'download']
+                if download or (len(parts) == 6 and parts[2:5] == ['releases', 'latest', 'download']):
+                    # Follow moving channels like "twilight". A versioned download
+                    # or a wildcard should continue to track future releases.
+                    tag = unquote('/'.join(parts[4:-1])) if download else ''
+                    if tag == 'latest' or re.search(r'[*?]|(?:^|[-_/])v?\d|\d+\.\d+', tag, re.I):
+                        tag = ''
+                    if self.repo_filename_row and not repo_filename:
+                        repo_filename = unquote(parts[-1])
+                        self.repo_filename_row.set_text(repo_filename)
+                elif len(parts) >= 5 and parts[2:4] == ['releases', 'tag']:
+                    tag = unquote('/'.join(parts[4:]))
+                if self.release_tag_row:
+                    self.release_tag_row.set_text(tag)
+                repo = '/'.join(parts[:2]).removesuffix('.git')
+                self.repo_url_row.set_text(repo)
+
+        config = {
             'allow_prereleases': allow_prereleases,
             'repo': repo,
             'repo_filename': repo_filename,
         }
+        # The CLI uses the empty form to discover its required options.
+        if tag:
+            config['release_tag'] = tag
+        return config
 
     def validate_config(self, config):
-        if len(config.get('repo', '').split('/')) != 2:
-            raise Exception(f'Invalid data, please enter <username>/<repo>')
+        if not re.fullmatch(r'[\w-]+/[\w.-]+', config.get('repo', '')):
+            raise ValueError(_('Enter owner/repository or a GitHub repository URL'))

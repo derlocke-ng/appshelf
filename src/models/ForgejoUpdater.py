@@ -1,14 +1,12 @@
 import logging
 import requests
-import os
-import re
-from fnmatch import fnmatch
-from gi.repository import Adw, Gio
-from urllib.parse import urlsplit, urljoin
+from gi.repository import Adw
+from urllib.parse import urlsplit
 
 from ..lib import json_config
 from ..lib.ini_config import Config
 from .UpdateManager import UpdateManager
+from .StaticFileUpdater import StaticFileUpdater
 from ..components.AdwEntryRowDefault import AdwEntryRowDefault
 
 class ForgejoUpdater(UpdateManager):
@@ -115,38 +113,16 @@ class ForgejoUpdater(UpdateManager):
 
         logging.debug(f'Found {len(release["assets"])} assets from {rel_url}')
 
-        if not conf.get('repo_filename'):
-            return
-
-        download_asset = None
-        possible_targets = []
-        for asset in release['assets']:
-            if fnmatch(asset['name'], conf.get('repo_filename', '')):
-                possible_targets.append(asset)
-
-        if len(possible_targets) == 1:
-            download_asset = possible_targets[0]
-        else:
-            logging.info(f'found {len(possible_targets)} possible file targets')
-
-            for t in possible_targets:
-                logging.info(' - ' + t['name'])
-
-        if not download_asset:
-            logging.debug(f'No matching assets found from {rel_url}')
-            return
-
-        logging.debug(f'Found 1 matching asset: {download_asset["browser_download_url"]}')
-        return download_asset
+        return self._select_asset(release['assets'], conf.get('repo_filename'), release.get('tag_name'))
 
     def is_update_available(self):
         config = self.get_config()
         target_asset = self.fetch_target_asset()
 
         if target_asset:
-            old_size = os.path.getsize(self.el.file_path)
-            is_size_different = target_asset['size'] != old_size
-            return is_size_different
+            return StaticFileUpdater.size_differs(
+                self.el.file_path, target_asset['browser_download_url'], target_asset.get('size')
+            )
 
         if config.get('repo_filename'):
             return None

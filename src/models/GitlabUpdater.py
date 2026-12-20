@@ -1,9 +1,6 @@
 import logging
 import requests
-import os
-import re
-from fnmatch import fnmatch
-from urllib.parse import urlsplit, quote, urlencode
+from urllib.parse import urlsplit, quote, unquote
 
 from ..lib import json_config
 from ..lib.ini_config import Config
@@ -32,14 +29,14 @@ class GitlabUpdater(UpdateManager):
         logging.debug(f'GitlabUpdater: found http url, trying to detect gitlab data')
         urldata = urlsplit(url)
 
-        paths = urldata.path.split('/')
+        project = urldata.path.partition('/-/')[0].strip('/').removesuffix('.git')
 
-        if len(paths) < 3:
+        if not urldata.netloc or '/' not in project:
             return None
 
         return {
             'netloc': urldata.netloc,
-            'repo': '/'.join(paths[1:4])
+            'repo': project
         }
 
     def migrate_v2(self):
@@ -96,52 +93,24 @@ class GitlabUpdater(UpdateManager):
         if not rel_data:
             return
 
-        download_asset = None
+        release = rel_data[0]
+        links = [link for link in release['assets']['links'] if link.get('direct_asset_url')]
+        pattern = conf.get('repo_filename')
+        tag = release.get('tag_name')
+        match = self._select_asset(links, pattern, tag)
+        if match:
+            return match
 
-        possible_targets = []
-        assets = rel_data[0]['assets']
-        for asset in assets['links']:
-            if fnmatch(asset['name'], conf['repo_filename']):
-                possible_targets.append(asset)
-
-        if len(possible_targets) == 1:
-            download_asset = possible_targets[0]
-        else:
-            logging.info(f'found {len(possible_targets)} possible file targets')
-
-            for t in possible_targets:
-                logging.info(' - ' + t['name'])
-
-            # Check possible differences with system architecture in file name
-            if self.system_arch == 'x86_64':
-                for t in possible_targets:
-                    if self.is_x86.search(t['name']) or not self.is_arm.search(t['name']):
-                        download_asset = t
-                        logging.info('found possible target: ' + t['name'])
-                        break
-
-        if not download_asset:
-            logging.debug(f'No matching assets found from {rel_url}')
-            return
-
-        logging.debug(f'Found 1 matching asset: {download_asset["direct_asset_url"]}')
-        return download_asset
+        # A GitLab package link's label may be e.g. "AppImage (x86_64)".
+        # Match the decoded filename but keep the original download URL intact.
+        files = [dict(link, name=unquote(urlsplit(link['direct_asset_url']).path.rsplit('/', 1)[-1]))
+                 for link in links]
+        return self._select_asset(files, pattern, tag)
 
     def is_update_available(self):
         target_asset = self.fetch_target_asset()
-
         if target_asset:
-            asset_headers = StaticFileUpdater.get_url_headers(target_asset['direct_asset_url'])
-
-            is_size_different = False
-            old_size = os.path.getsize(self.el.file_path)
-            asset_size = asset_headers.get('content-length', None)
-
-            if asset_size:
-                asset_size = int(asset_size)
-                is_size_different = asset_size != old_size
-
-            return is_size_different
+            return StaticFileUpdater.size_differs(self.el.file_path, target_asset['direct_asset_url'])
 
         if self.get_config().get('repo_filename'):
             return None

@@ -14,8 +14,8 @@ mkdir "$stage/AppDir" "$stage/releases" "$stage/tests"
 cp -R src data/*.gschema.xml "$stage"
 # The legacy test_cli.py runs --remove-all against the installed application.
 # Only stage the isolated suites.
-cp tests/test_ui_updates.py tests/test_download.py tests/test_url_import.py \
-    tests/test_update_queue.py tests/test_update_commands.py "$stage/tests"
+cp tests/test_ui_updates.py tests/test_download.py tests/test_url_import.py tests/test_first_run.py \
+    tests/test_update_queue.py tests/test_update_commands.py tests/test_release_assets.py "$stage/tests"
 cp src/assets/App-image-logo.png "$stage/AppDir/fixture.png"
 
 # Inert type 2 fixtures with real SquashFS metadata. Different lengths let

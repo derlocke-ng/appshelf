@@ -15,7 +15,7 @@ class AppUpdateElement():
 
 class InternalError(Exception):
     def __init__(self, message: str, *args) -> None:
-        super().__init__(*args)
+        super().__init__(message, *args)
         self.message = message
 
         logging.error(message)

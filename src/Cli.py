@@ -19,8 +19,8 @@ class Cli():
     options = [
         make_option('integrate', description='Integrate an AppImage file'),
         make_option('update', description='Update an AppImage file'),
-        make_option('remove', description='Trashes an AppImage, its .desktop file and icons'),
-        make_option('remove-all', description='Removes all AppImages'),
+        make_option('remove', description='Trashes an AppImage in the default folder, its .desktop file and icons'),
+        make_option('remove-all', description='Deletes all integrated AppImages in the default folder'),
         make_option('list-installed', description='List integrated apps'),
         make_option('list-updates', description='List available updates'),
         make_option('list-update-managers', description='List available update managers'),
@@ -69,7 +69,7 @@ class Cli():
     def update(argv):
         Cli._print_help_if_requested(argv, [
             ['--yes | -y', 'Skips any interactive question'],
-            ['--force', 'Forces updates for running applications'],
+            ['--force', 'Allows updates for running apps and skips the availability check for a single file'],
             ['--all', 'Updates all AppImages'],
         ], text='Usage: --update <file_path>')
 
@@ -105,6 +105,16 @@ class Cli():
                     print(f'{el.file_path} was skipped because the application is running. Use --force to override.')
                     continue
 
+                if not update_all and not force:
+                    available = manager.is_update_available()
+                    if available is None:
+                        print(f'No matching release file found for {el.file_path}', file=sys.stderr)
+                        failed = True
+                        continue
+                    if not available:
+                        print(f'No updates available for {el.file_path}')
+                        continue
+
                 if not update_all and not assume_yes:
                     ans = Cli.ask('Do you really want to update this AppImage? (y/N)', ['y', 'Y', 'n', 'N'])
                     if ans.lower() != 'y':
@@ -138,6 +148,10 @@ class Cli():
         force = ('--delete' in argv)
         assume_yes = ('-y' in argv) or ('--yes' in argv)
         el = Cli._get_list_element_from_gfile(g_file)
+        if el.external_folder:
+            print(f'Cannot remove {el.file_path} outside the default AppImage folder', file=sys.stderr)
+            sys.exit(1)
+
         if not appimage_provider.is_installed(el):
             print('This AppImage is not integrated')
             sys.exit(1)
@@ -165,7 +179,7 @@ class Cli():
         assume_yes = ('-y' in argv) or ('--yes' in argv)
         apps = appimage_provider.list_installed()
 
-        q = 'Do you really want to delete all AppImages?'
+        q = 'Do you really want to permanently delete all integrated AppImages in the default folder?'
 
         ans = 'n'
         if not assume_yes:
@@ -173,7 +187,7 @@ class Cli():
 
         if ans.lower() == 'y' or assume_yes:
             for el in apps:
-                if appimage_provider.is_installed(el):
+                if not el.external_folder and appimage_provider.is_installed(el):
                     print(f'Removing {el.file_path}')
                     appimage_provider.uninstall(el, force_delete=True)
 
@@ -249,25 +263,17 @@ class Cli():
             print('This AppImage is already integrated')
             sys.exit(0)
 
-        list_element.update_logic = AppImageUpdateLogic.KEEP
         appimage_provider.refresh_data(list_element)
-
-        if '--replace' in argv:
-            list_element.update_logic = AppImageUpdateLogic.REPLACE
-
-        manager = UpdateManagerChecker.check_url_for_app(el=list_element)
-
         apps = appimage_provider.list_installed()
+        matches = [a for a in apps if a.name == list_element.name]
+        if not matches:
+            # Older CLI installs added a version suffix even on first integration.
+            matches = [a for a in apps if a.desktop_entry and
+                       a.desktop_entry.get('X-AppImage-Name', '') == list_element.name]
+        replace = '--replace' in argv
 
-        already_installed = None
-        for a in apps:
-            if a.name == list_element.name:
-                already_installed = a
-                break
-
-        if '--yes' not in argv \
-            and '-y' not in argv:
-
+        if '--yes' not in argv and '-y' not in argv:
+            manager = UpdateManagerChecker.check_url_for_app(el=list_element)
             info_table = [
                 ['Name', list_element.name,],
                 ['Version', list_element.version or 'Not specified',],
@@ -281,13 +287,20 @@ class Cli():
             if ans.lower() != 'y':
                 sys.exit(0)
 
-            if already_installed:
-                ans = Cli.ask('\nAnother version of this app is already integrated.\nHow do you want to proceed? ((K)eep both/(R)eplace): ', 
-                    ['k', 'r', 'K', 'R'])
+            if matches and not replace and '--keep-both' not in argv:
+                ans = Cli.ask('\nAnother version of this app is already integrated.\nHow do you want to proceed? ((K)eep both/(R)eplace): ',
+                              ['k', 'r', 'K', 'R'])
+                replace = ans.lower() == 'r'
 
-            if ans.lower() == 'r':
-                list_element.update_logic = AppImageUpdateLogic.REPLACE
-                list_element.updating_from = already_installed
+        if matches and replace:
+            targets = [app for app in matches if not app.external_folder]
+            if len(targets) != 1:
+                print('Replacement requires exactly one matching AppImage in the default folder', file=sys.stderr)
+                sys.exit(1)
+            list_element.update_logic = AppImageUpdateLogic.REPLACE
+            list_element.updating_from = targets[0]
+        elif matches:
+            list_element.update_logic = AppImageUpdateLogic.KEEP
 
         appimage_provider.install_file(list_element)
         print(f'{list_element.file_path} was integrated successfully')

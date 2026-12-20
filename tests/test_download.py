@@ -115,15 +115,15 @@ class Server(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.paths.append(self.path)
         data = PAYLOAD
-        if self.path == '/redirect':
+        if self.path in ('/redirect', '/redirect.zsync'):
             self.send_response(302)
-            self.send_header('Location', '/app')
+            self.send_header('Location', '/app' if self.path == '/redirect' else '/v2/metadata/app.zsync')
             self.end_headers()
             return
         if self.path == '/error':
             self.send_error(404)
             return
-        if self.path == '/metadata/app.zsync':
+        if self.path in ('/metadata/app.zsync', '/v2/metadata/app.zsync'):
             data = b'zsync: 0.6.2\r\nURL: ../app\r\n\r\n\xff\xfe'
         if self.path == '/empty':
             data = b''
@@ -186,6 +186,33 @@ class TestDownload(unittest.TestCase):
         path, _ = manager.download(lambda _: None)
         self.assertEqual(self.server.paths, ['/metadata/app.zsync', '/app'])
         self.assertEqual(Path(path).read_bytes(), PAYLOAD)
+
+    def test_redirected_zsync_uses_final_location_for_check_and_download(self):
+        manager = self.manager('/redirect.zsync')
+        local = self.folder / 'existing.appimage'
+        local.write_bytes(b'old')
+        manager.el = SimpleNamespace(file_path=str(local))
+        self.assertTrue(manager.is_update_available())
+        path, _ = manager.download(lambda _: None)
+        self.assertEqual(self.server.paths, [
+            '/redirect.zsync', '/v2/metadata/app.zsync', 'HEAD /v2/app',
+            '/redirect.zsync', '/v2/metadata/app.zsync', '/v2/app',
+        ])
+        self.assertEqual(Path(path).read_bytes(), PAYLOAD)
+        manager.cleanup()
+
+    def test_manually_configured_zsync_checks_and_downloads_the_binary(self):
+        local = self.folder / 'existing.appimage'
+        local.write_bytes(PAYLOAD)
+        manager = StaticFileUpdater(el=SimpleNamespace(file_path=str(local)))
+        manager.download_folder = self.folder
+        url = self.url + '/metadata/app.zsync'
+        with patch.object(manager, 'get_config', return_value={'url': url}):
+            self.assertFalse(manager.is_update_available())
+            self.assertEqual(self.server.paths, ['/metadata/app.zsync', 'HEAD /app'])
+            path, _ = manager.download(lambda _: None)
+            self.assertEqual(Path(path).read_bytes(), PAYLOAD)
+            manager.cleanup()
 
     def test_configured_url_checks_size_and_handles_missing_head(self):
         local = self.folder / 'existing.appimage'

@@ -53,6 +53,8 @@ AppShelf reads embedded update information when available. You can also configur
 
 AppShelf reuses GitHub release information for ten minutes while open. If GitHub limits requests, AppShelf shows when you can try again. Other update sources still work.
 
+For a GitHub update source, paste the repository or release download URL into **Owner/repository or GitHub URL**. If the filename changes with each version, replace just the version with `*`, as in `Tool-*-x86_64.AppImage`. Leave **Release tag** blank for the latest release, or enter a tag such as `twilight` to follow that channel. If several editions match, narrow the filename pattern.
+
 ## Build from source
 
 AppShelf uses Python, GTK 4 and libadwaita. Install Git, Flatpak and Flatpak Builder, then install the GNOME 50 runtime and SDK. The commands below assume Flathub is configured.
@@ -73,13 +75,15 @@ Starting with 0.1.2, AppShelf stores temporary downloads in its own cache so you
 
 The Flatpak build compiles 7-Zip, DwarFS and the SquashFS extractor from pinned sources. The first build also downloads and compiles the Boost libraries used by DwarFS. Two parallel jobs keep memory usage down on smaller machines.
 
+For native packages, Meson installs the `get_appimage_offset` helper alongside `appshelf`. The external tools for inspecting and extracting images include `7zz`, `dwarfsck`, `dwarfsextract`, `unsquashfs`, `readelf`, `strings` and `file`.
+
 ## Testing
 
 Run [the isolated test suite](tests/README.md) with `tests/run-ui-tests.sh`. It uses temporary AppImages, a private display and a local HTTP server.
 
 ## Releases and dependency checks
 
-The development manifest builds the checked-out source. GitHub Actions compares the packaged code and version with the source it tested. There is no AppShelf commit hash to update.
+The repository manifest pins AppShelf to a stable commit. For development builds and releases, GitHub Actions uses the checked-out source in a temporary copy of the manifest and verifies the packaged code and version. Update the stable pin separately when you want local manifest builds to use a newer release.
 
 To publish, open [Build and release AppShelf](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml), choose **Run workflow** on `main`, then select an operation.
 

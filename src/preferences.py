@@ -4,7 +4,6 @@ import logging
 import os
 
 from .lib.constants import FETCH_UPDATES_ARG
-from .models.Models import InternalError
 from .models.Settings import Settings
 from .lib.utils import portal
 from .lib.ini_config import Config
@@ -13,6 +12,30 @@ from dbus import Array as DBusArray
 gi.require_version('Gtk', '4.0')
 
 from gi.repository import Adw, Gtk, Gio, GLib  # noqa
+
+
+def selected_appimage_folder(parent, dialog, result):
+    try:
+        folder = dialog.select_folder_finish(result)
+    except GLib.Error as error:
+        if (error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)
+                or error.matches(Gtk.DialogError.quark(), Gtk.DialogError.CANCELLED)
+                or error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)):
+            return None
+        logging.warning('Could not select folder: %s', error)
+    else:
+        path = folder.get_path()
+        if path and os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK):
+            return path
+
+    alert = Adw.AlertDialog(
+        heading=_('Cannot use this folder'),
+        body=_('Choose a local folder where AppShelf can save AppImages.')
+    )
+    alert.add_response('dismiss', _('Dismiss'))
+    alert.present(parent)
+    return None
+
 
 class Preferences(Adw.PreferencesWindow):
     def __init__(self, **kwargs) :
@@ -30,6 +53,7 @@ class Preferences(Adw.PreferencesWindow):
         # default_location
         self.default_location_row = Adw.ActionRow(
             title=_('AppImage default location'),
+            use_markup=False,
             subtitle=self.settings.get_string('appimages-default-folder')
         )
 
@@ -133,20 +157,10 @@ class Preferences(Adw.PreferencesWindow):
         self.add(page1)
 
     def on_select_default_location_response(self, dialog, result):
-        file_path = ''
-
-        try:
-            selected_file = dialog.select_folder_finish(result)
-            file_path = selected_file.get_path()
-        except Exception as e:
-            logging.error(str(e))
-            return
-
-        if selected_file.query_exists() and os.access(file_path, os.W_OK):
+        file_path = selected_appimage_folder(self, dialog, result)
+        if file_path:
             self.settings.set_string('appimages-default-folder', file_path)
             self.default_location_row.set_subtitle(file_path)
-        else:
-            raise InternalError(_('The folder must writeable'))
 
     def on_default_localtion_btn_clicked(self, widget):
         dialog = Gtk.FileDialog(title=_('Select a folder'), modal=True)

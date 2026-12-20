@@ -235,7 +235,9 @@ def extract_terminal_arguments(command):
         token = tokens[i]
         
         # Check if it's an environment variable (starts with 'env' or has '=' in it)
-        if token == 'env':
+        if result['executable']:
+            result['arguments'].append(token)
+        elif token in ('env', '/usr/bin/env', '/bin/env'):
             i += 1
             continue
         elif '=' in token and not token.startswith('/') and not token.startswith('-'):
