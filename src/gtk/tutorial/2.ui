@@ -10,7 +10,7 @@
           <object class="AdwStatusPage">
               <property name="icon-name">gearlever-file-manager-symbolic</property>
               <property name="title" translatable="yes">Set the AppImage location</property>
-              <property name="description" translatable="yes">Gear lever groups all your AppImages into a specific folder and keeps them organized.</property>
+              <property name="description" translatable="yes">AppShelf groups all your AppImages into a specific folder and keeps them organized.</property>
               <child>
                   <object class="GtkBox">
                       <property name="orientation">1</property>

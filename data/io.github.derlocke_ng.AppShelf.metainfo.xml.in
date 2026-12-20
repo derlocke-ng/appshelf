@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+    <id>io.github.derlocke_ng.AppShelf</id>
+    <launchable type="desktop-id">io.github.derlocke_ng.AppShelf.desktop</launchable>
+    <name>AppShelf</name>
+    <summary>Manage, download and update AppImages</summary>
+    <url type="homepage">https://github.com/mijorus/gearlever</url>
+    <metadata_license>CC0-1.0</metadata_license>
+    <project_license>GPL-3.0-or-later</project_license>
+    <developer id="io.github.derlocke_ng">
+        <name translatable="no">AppShelf contributors</name>
+    </developer>
+    <description>
+        <p>AppShelf is a local fork of Gear Lever. Open an AppImage from disk or a direct link, review it and add it to your app menu.</p>
+        <p>Update one app or queue several. You can browse other apps or close the window while the updates finish.</p>
+    </description>
+    <releases>
+        <release type="development" version="0.1.0" date="2026-12-20"/>
+    </releases>
+    <content_rating type="oars-1.1"/>
+</component>

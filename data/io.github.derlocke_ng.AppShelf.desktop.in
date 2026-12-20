@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Gear Lever
-Comment=An utility to manage AppImages with ease!
-Exec=gearlever %U
-Icon=it.mijorus.gearlever
+Name=AppShelf
+Comment=Manage, download and update AppImages
+Exec=appshelf %U
+Icon=io.github.derlocke_ng.AppShelf
 Terminal=false
 Type=Application
 Categories=GTK;Utility;

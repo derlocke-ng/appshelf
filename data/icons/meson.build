@@ -1,4 +1,4 @@
-application_id = 'it.mijorus.gearlever'
+application_id = 'io.github.derlocke_ng.AppShelf'
 
 scalable_dir = join_paths('hicolor', 'scalable', 'apps')
 install_data(

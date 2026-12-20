@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="gearlever">
-    <schema id="it.mijorus.gearlever" path="/it/mijorus/gearlever/">
+    <schema id="io.github.derlocke_ng.AppShelf" path="/io/github/derlocke_ng/AppShelf/">
         <key name="appimages-default-folder" type="s">
             <default>"~/AppImages"</default>
         </key>

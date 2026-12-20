@@ -13,6 +13,7 @@ from .preferences import Preferences
 from .WelcomeScreen import WelcomeScreen
 from .lib.utils import get_application_window
 from .lib.async_utils import _async, idle
+from .lib.constants import RESOURCE_PATH
 from .models.UpdateManagerChecker import UpdateManagerChecker
 from .models.Settings import Settings
 from .UpdateQueue import UpdateQueue
@@ -92,7 +93,7 @@ class InstalledAppsList(Gtk.ScrolledWindow):
         [self.clamp_container.append(el) for el in [self.filter_entry, clamp]]
 
         # empty list placeholder
-        builder = Gtk.Builder.new_from_resource('/it/mijorus/gearlever/gtk/empty-list-placeholder.ui')
+        builder = Gtk.Builder.new_from_resource(f'{RESOURCE_PATH}/gtk/empty-list-placeholder.ui')
         self.placeholder = builder.get_object('target')
         builder.get_object('open-preferences').connect('clicked', self.open_preferences)
         builder.get_object('show-welcome-screen').connect('clicked', self.on_open_welcome_screen)

@@ -56,7 +56,7 @@ class Cli():
         if '--help' in argv:
             table = [[f'--{o.long_name}', o.description] for o in Cli.options]
             text = f'Usage: flatpak run {APP_ID} [OPTION...]'
-            text += f'\nFor a better user experience, please set `alias gearlever=\'flatpak run {APP_ID}\'` in your .bashrc file'
+            text += f'\nFor a better user experience, please set `alias appshelf=\'flatpak run {APP_ID}\'` in your .bashrc file'
             Cli._print_help_if_requested(argv, table, text)
 
         return -1
@@ -477,7 +477,7 @@ class Cli():
                 print(text)
 
             Cli._print_table(help)
-            print('\nMore documentation available at https://gearlever.mijorus.it')
+            print('\nUpstream Gear Lever documentation at https://gearlever.mijorus.it')
             sys.exit(0)
 
     @staticmethod

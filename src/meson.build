@@ -21,7 +21,7 @@ conf.set('pkgdatadir', pkgdatadir)
 
 configure_file(
   input: 'gearlever.in',
-  output: 'gearlever',
+  output: 'appshelf',
   configuration: conf,
   install: true,
   install_dir: get_option('bindir')

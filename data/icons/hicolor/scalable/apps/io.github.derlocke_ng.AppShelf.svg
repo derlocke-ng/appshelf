@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="frame" x2="0" y2="1">
+      <stop stop-color="#6f89ff"/><stop offset="1" stop-color="#4955d4"/>
+    </linearGradient>
+    <linearGradient id="bay" x2="0" y2="1">
+      <stop stop-color="#18235a"/><stop offset="1" stop-color="#3644a1"/>
+    </linearGradient>
+    <linearGradient id="shelf">
+      <stop stop-color="#a8acdf"/><stop offset=".07" stop-color="#e6e9ff"/>
+      <stop offset=".94" stop-color="#e6e9ff"/><stop offset="1" stop-color="#a8acdf"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="12" width="108" height="108" rx="24" fill="#30368a"/>
+  <rect x="10" y="8" width="108" height="106" rx="24" fill="url(#frame)"/>
+  <rect x="20" y="18" width="88" height="84" rx="15" fill="url(#bay)"/>
+  <g transform="translate(30 30)">
+    <rect width="30" height="32" rx="8" fill="#008f85"/>
+    <rect width="30" height="29" rx="8" fill="#53e7c7"/>
+    <path d="M12 9l9 5.5-9 5.5z" fill="#124b5c" stroke="#124b5c" stroke-linejoin="round" stroke-width="2"/>
+  </g>
+  <g transform="translate(68 30)">
+    <rect width="30" height="32" rx="8" fill="#d05829"/>
+    <rect width="30" height="29" rx="8" fill="#ffb562"/>
+    <circle cx="15" cy="14.5" r="6.5" fill="#fff5da"/>
+  </g>
+  <path d="M20 61h88v6H20z" fill="#1a2457"/>
+  <rect x="17" y="59" width="94" height="7" rx="3.5" fill="url(#shelf)"/>
+  <rect x="30" y="75" width="68" height="27" rx="6" fill="#bac3f0"/>
+  <rect x="30" y="75" width="68" height="24" rx="6" fill="#f3f5ff"/>
+  <rect x="53" y="82" width="22" height="5" rx="2.5" fill="#5465b7"/>
+</svg>

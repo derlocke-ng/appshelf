@@ -1,9 +1,9 @@
 {
-    "id": "it.mijorus.gearlever",
+    "id": "io.github.derlocke_ng.AppShelf",
     "runtime": "org.gnome.Platform",
     "runtime-version": "50",
     "sdk": "org.gnome.Sdk",
-    "command": "gearlever",
+    "command": "appshelf",
     "finish-args": [
         "--share=ipc",
         "--share=network",

@@ -175,8 +175,8 @@ class Preferences(Adw.PreferencesWindow):
         
         inter = portal("org.freedesktop.portal.Background")
         inter.RequestBackground('', {
-            'reason': 'Gear Lever background updates fetch', 
+            'reason': 'Check for AppImage updates in AppShelf',
             'autostart': value, 
             'background': True, 
-            'commandline': DBusArray(['gearlever', f'--{FETCH_UPDATES_ARG}'])
+            'commandline': DBusArray(['appshelf', f'--{FETCH_UPDATES_ARG}'])
         })

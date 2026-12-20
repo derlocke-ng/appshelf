@@ -25,7 +25,7 @@ from .models.Settings import Settings
 from .lib.ini_config import Config
 from .lib import json_config
 from .models.UpdateManagerChecker import UpdateManagerChecker
-from .lib.constants import APP_ID, APP_NAME, APP_DATA, TMP_DIR
+from .lib.constants import APP_ID, APP_NAME, APP_DATA, TMP_DIR, RESOURCE_PATH
 from .providers.providers_list import appimage_provider
 from .GearleverWindow import GearleverWindow
 from  .WelcomeScreen import WelcomeScreen
@@ -46,6 +46,7 @@ class GearleverApplication(Adw.Application):
 
     def __init__(self, version, pkgdatadir):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        GLib.set_application_name('AppShelf')
         self.create_action('about', self.on_about_action)
         self.create_action('preferences', self.on_preferences_action, ['<primary>comma'])
         self.create_action('open_log_file', self.on_open_log_file)
@@ -70,7 +71,7 @@ class GearleverApplication(Adw.Application):
         logging.debug('::: End settings')
 
         css_provider = Gtk.CssProvider()
-        css_provider.load_from_resource(f'/it/mijorus/{APP_NAME}/assets/style.css')
+        css_provider.load_from_resource(f'{RESOURCE_PATH}/assets/style.css')
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def do_activate(self, from_file=False):
@@ -101,12 +102,13 @@ class GearleverApplication(Adw.Application):
 
     def on_about_action(self, widget, data):
         about = Adw.AboutDialog(
-            application_name='Gear Lever',
+            application_name='AppShelf',
             version=self.version,
-            developers=['Lorenzo Paderi'],
+            developers=['AppShelf contributors', 'Lorenzo Paderi (Gear Lever)'],
             copyright='2024 Lorenzo Paderi',
-            application_icon='it.mijorus.gearlever',
-            issue_url='https://github.com/mijorus/gearlever',
+            application_icon=APP_ID,
+            comments=_('A local fork of Gear Lever 4.6.2.'),
+            license_type=Gtk.License.GPL_3_0,
         )
 
         about.set_translator_credits(_("translator_credits"))

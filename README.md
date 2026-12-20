@@ -1,117 +1,47 @@
-# Gear Lever
+# AppShelf
 
-> [!IMPORTANT]  
-Development is suspended for the time being
+AppShelf is a local fork of [Gear Lever 4.6.2](https://github.com/mijorus/gearlever/tree/4.6.2) for managing AppImages on Linux. It uses Python, GTK 4 and libadwaita.
 
-<p align="center">
-  <img width="150" src="data/icons/hicolor/scalable/apps/it.mijorus.gearlever.svg">
-</p>
+## Install the local preview
 
-<p align="center"><img width="100" src="https://img.shields.io/flathub/downloads/it.mijorus.gearlever"></p>
-
-## Documentation
-https://gearlever.mijorus.it
-
-
-## Features
-- Integrate AppImages into your app menu with **just one click**
-- **Drag and drop** files directly from your file manager
-- Keep all the AppImages organized in a custom folder
-- Open new AppImages directly with Gear lever
-- **Manage updates**: keep older versions installed or replace them with the latest release
-- Save CLI apps with their executable name automatically
-- Modern and Fresh UI
-
-## Download
-<a href="https://flathub.org/apps/details/it.mijorus.gearlever" align="center">
-  <img width="240" src="https://flathub.org/api/badge?svg&locale=en" alt="Get it on Flathub">
-</a>
-
-## CLI
-Starting from version 3.0.0, Gear Lever includes some useful command line tools to manage your AppImages. The CLI uses the same logics as the UI.
-
-Please use `flatpak run it.mijorus.gearlever --help` to get an updated version of this help screen
+The x86-64 bundle uses the GNOME 50 runtime. From the directory containing the bundle, run
 
 ```sh
-Usage: flatpak run it.mijorus.gearlever [OPTION...]
-# OR gearlever [OPTION...] if using the alias
-
-
---integrate         Integrate an AppImage file
---update            Update an AppImage file
---remove            Trashes an AppImage, its .desktop file and icons
---list-installed    List integrated apps
---list-updates      List available updates
---set-update-source Set/Unset a custom update source
---fetch-updates     Fetch updates in the background and sends a desktop notification, used on system startup
-
+flatpak install --user --bundle appshelf-0.1.0-x86_64.flatpak
+flatpak run io.github.derlocke_ng.AppShelf
 ```
 
-Use `--json` with the list commands to get machine-readable JSON documents:
+This preview has its own Flatpak ID, preferences and update settings. It does not import Gear Lever’s custom update sources. Both apps can still manage the same AppImages and desktop launchers. Let one finish updating an app before using the other to change it.
+
+The Flatpak requests the same host filesystem access as Gear Lever to manage AppImages, icons and desktop entries. It uses the Flatpak service to launch apps and refresh the desktop database.
+
+## Download an AppImage
+
+Choose **Open from URL**, paste a direct HTTP or HTTPS link and select **Download**. A release page or HTML document will fail validation. Use a trusted source and prefer HTTPS. The file format check cannot establish who published the app.
+
+Review the file and its hashes. Choose **Unlock** to read the app metadata, then **Move to the app menu** to integrate it. Going back discards a pending download. The download link is not saved as an update source. Embedded update information and manually configured sources work as before.
+
+[Open from URL](docs/appshelf-url.png)
+
+## Update apps
+
+Use **Check for updates** and **Update all**, or open one app and choose **Update**. The app list stays usable during downloads. Choose **View updates** to check progress or cancel pending work. If an app is running, close it and retry the skipped update.
+
+Closing the window lets the current queue finish in the background. Reopening AppShelf shows the same session. Once the queue finishes with the window hidden, AppShelf sends a desktop notification and exits. Background checks at login remain optional and only report available updates.
+
+[Update queue](docs/appshelf-updates.png) · [Browsing during an update](docs/appshelf-background.png)
+
+## Build from source
+
+With the GNOME 50 SDK and runtime installed, use the Flatpak manifest
 
 ```sh
-gearlever --list-installed --json
-gearlever --list-updates --json
+flatpak-builder --user --force-clean build/ io.github.derlocke_ng.AppShelf.json
+flatpak-builder --run build/ io.github.derlocke_ng.AppShelf.json appshelf
 ```
 
-The documents have `schema_version: 1` and an `installed` or `updates` array.
-Each entry contains its name, path, desktop ID, current and available versions,
-download size, update manager, whether its source is embedded, and whether the
-AppImage is running. Unavailable metadata is reported as `null`; an empty list
-is represented by an empty array.
+Run `tests/run-ui-tests.sh` for the isolated updater and URL tests. See [test setup](tests/README.md) for dependencies and isolation details.
 
-For an improved user experience, add the following line to your `.bashrc` file
+## Credits and license
 
-```sh
-alias gearlever='flatpak run it.mijorus.gearlever'
-```
-
-##  Support me
-<a href="https://ko-fi.com/mijorus" align="center">
-  <img width="250" src="https://mijorus.it/kofi-support.png">
-</a>
-
-___
-
-Get the [bundle from github](https://github.com/mijorus/gearlever/releases) (no auto-updates)
-```sh
-# From your Downloads folder
-flatpak install --bundle --user gearlever.flatpak
-```
-
-## Changelog
-[Open changelog](https://gearlever.mijorus.it/changelog)
-
-## Permissions
-
-- `--talk-name=org.freedesktop.Flatpak`: This permission is required in order to open apps and refresh the system menu when a new app is installed; if the user disables this permission manually (eg. with Flatseal), Gear lever should continue to work normally, except you would not be able to open apps directly.
-
-## Preview
-<p align="center">
-  <img width="850" src="https://raw.githubusercontent.com/mijorus/gearlever/master/docs/gearlever3.png">
-</p>
-
-## Building and running
-- Option #1 (suggested)
-
-  **Open this project with Gnome Builder and press RUN (the play icon on top)**
-
-- Option #2
-  ```sh
-  # Run the app
-  flatpak-builder build/ it.mijorus.gearlever.json --user --force-clean
-  flatpak-builder --run build/ it.mijorus.gearlever.json gearlever
-
-  # Install the app
-  flatpak-builder build/ it.mijorus.gearlever.json --user --install --force-clean
-  ```
-
-## Run CLI tests
-1. Download the latest release here:
-   https://github.com/mijorus/gearlever-test-files
-2. Pleace if under test/
-3. Extract it `tar -xzvf testfiles.tar.gz`
-4. Run:
-```sh
-python3 -m unittest tests/test_cli.py
-```
+Based on Gear Lever by Lorenzo Paderi and its contributors. The original source and changes are available under the [GNU General Public License](COPYING), version 3 or later.

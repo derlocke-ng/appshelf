@@ -12,7 +12,7 @@ from desktop_entry_lib import DesktopEntry as JdDesktopEntry
 import dataclasses
 from ..models.Settings import Settings
 from ..models.AppListElement import AppListElement, InstalledStatus
-from ..lib.constants import TMP_DIR
+from ..lib.constants import TMP_DIR, RESOURCE_PATH
 from ..lib import terminal
 from ..lib.async_utils import idle
 from ..lib.ini_config import Config
@@ -82,7 +82,7 @@ class AppImageProvider():
     def __init__(self):
         self.name = 'AppImage'
         self.v2_detector_string = 'AppImages require FUSE to run.'
-        self.icon = "/it/mijorus/gearlever/assets/App-image-logo.png"
+        self.icon = f"{RESOURCE_PATH}/assets/App-image-logo.png"
         self.desktop_exec_codes = ["%f", "%F",  "%u",  "%U",  "%i",  "%c", "%k"]
         logging.info(f'Activating {self.name} provider')
 
@@ -291,7 +291,7 @@ class AppImageProvider():
                 prefixed_filename = os.path.splitext(desktop_file_path)[0]
             else:
                 dest_file_info_name = os.path.splitext(dest_file_info.get_name())[0]
-                appimage_filename = f'gearlever_{dest_file_info_name}'
+                appimage_filename = f'appshelf_{dest_file_info_name}'
 
                 if extracted_appimage.desktop_entry:
                     appimage_filename = extracted_appimage.desktop_entry.getName()
@@ -471,7 +471,7 @@ class AppImageProvider():
 
         logging.info(f'Reloading metadata for {el.file_path}')
         random_str = get_random_string()
-        dest_path = f'{self.extraction_folder}/gearlever_{random_str}'
+        dest_path = f'{self.extraction_folder}/appshelf_{random_str}'
 
         if not os.path.exists(dest_path):
             os.makedirs(dest_path)
@@ -671,7 +671,7 @@ class AppImageProvider():
 
         if output:
             # Printing the output might help folks who run
-            # run Gear Lever from the terminal
+            # run AppShelf from the terminal
             print(output)
 
             if self.v2_detector_string in output:
@@ -684,7 +684,7 @@ class AppImageProvider():
 
     def _extract_appimage(self, el: AppImageListElement) -> str:
         random_str = get_random_string()
-        dest_path = os.path.join(self.extraction_folder, f'gearlever_{random_str}')
+        dest_path = os.path.join(self.extraction_folder, f'appshelf_{random_str}')
 
         file = Gio.File.new_for_path(el.file_path)
 
@@ -789,7 +789,7 @@ class AppImageProvider():
 
         # hash file
         md5_hash = get_file_hash(file)
-        temp_file_name = 'gearlever_appimage_' + md5_hash
+        temp_file_name = 'appshelf_appimage_' + md5_hash
         tmp_folder = Gio.File.new_for_path(f'{self.extraction_folder}/{temp_file_name}')
 
         if tmp_folder.query_exists():

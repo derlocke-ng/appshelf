@@ -11,7 +11,7 @@ from gi.repository import GLib  # noqa
 
 
 class Config:
-    path = os.path.join(GLib.get_user_config_dir(), 'gearlever.conf')
+    path = os.path.join(GLib.get_user_config_dir(), 'appshelf.conf')
     parser = configparser.ConfigParser(interpolation=None)
 
     @staticmethod

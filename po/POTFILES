@@ -1,5 +1,5 @@
-data/it.mijorus.gearlever.desktop.in
-data/it.mijorus.gearlever.gschema.xml
+data/io.github.derlocke_ng.AppShelf.desktop.in
+data/io.github.derlocke_ng.AppShelf.gschema.xml
 src/main.py
 src/AppDetails.py
 src/GearleverWindow.py

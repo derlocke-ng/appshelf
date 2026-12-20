@@ -11,4 +11,4 @@ and a local HTTP server. The tests use temporary AppImages and mock host
 commands and notifications. They do not update your installed applications.
 
 Avoid unrestricted test discovery on a desktop. The legacy `test_cli.py`
-suite calls `--remove-all` on the installed Gear Lever.
+suite calls `--remove-all` on the installed app.

@@ -29,9 +29,9 @@ class BackgroudUpdatesFetcher():
                 content = UPDATES_AVAILABLE_LABEL.replace('{n}', str(updates_available))
 
             expire_time = 1000 * 60 * 10
-            open_label = _('Open') + ' Gear Lever'
+            open_label = _('Open') + ' AppShelf'
             result = sandbox_sh(['notify-send', content, f'--action={open_label}', f'--expire-time={expire_time}'])
             if result == '0':
-                sandbox_sh(['gearlever'])
+                sandbox_sh(['appshelf'])
         else:
             logging.warn('No available updates found')

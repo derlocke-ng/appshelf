@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 
 from .models.Settings import Settings
 from .lib.utils import get_element_without_overscroll, gio_copy
-from .lib.constants import APP_ID, APP_NAME, APP_DATA
+from .lib.constants import APP_ID, RESOURCE_PATH, APP_DATA
 
 class WelcomeScreen(Adw.Dialog):
 
@@ -50,10 +50,10 @@ class WelcomeScreen(Adw.Dialog):
         overlay.add_overlay(self.left_button)
         overlay.add_overlay(self.right_button)
 
-        first_page = Gtk.Builder.new_from_resource(f'/it/mijorus/{APP_NAME}/gtk/tutorial/1.ui')
-        second_page = Gtk.Builder.new_from_resource(f'/it/mijorus/{APP_NAME}/gtk/tutorial/2.ui')
-        third_page = Gtk.Builder.new_from_resource(f'/it/mijorus/{APP_NAME}/gtk/tutorial/3.ui')
-        last_page = Gtk.Builder.new_from_resource(f'/it/mijorus/{APP_NAME}/gtk/tutorial/last.ui')
+        first_page = Gtk.Builder.new_from_resource(f'{RESOURCE_PATH}/gtk/tutorial/1.ui')
+        second_page = Gtk.Builder.new_from_resource(f'{RESOURCE_PATH}/gtk/tutorial/2.ui')
+        third_page = Gtk.Builder.new_from_resource(f'{RESOURCE_PATH}/gtk/tutorial/3.ui')
+        last_page = Gtk.Builder.new_from_resource(f'{RESOURCE_PATH}/gtk/tutorial/last.ui')
 
         pages = [el.get_object('target') for el in [first_page, second_page, third_page, last_page]]
         [self.carousel.append(el) for el in pages]
@@ -68,7 +68,7 @@ class WelcomeScreen(Adw.Dialog):
         toolbar_view.set_content(overlay)
 
         self.demo_folder = os.path.join(GLib.get_user_cache_dir(), APP_ID, 'demo')
-        demo_app = Gio.File.new_for_path(os.path.join(pkgdatadir, APP_NAME, 'assets', 'demo.AppImage'))
+        demo_app = Gio.File.new_for_path(os.path.join(pkgdatadir, 'gearlever', 'assets', 'demo.AppImage'))
         demo_app_dest = os.path.join(self.demo_folder, demo_app.get_basename())
 
         # if the demo file exists, the path to it exists so we can skip checking both

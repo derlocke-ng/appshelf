@@ -3,7 +3,9 @@ import subprocess
 import os
 import requests
     
-class TestGearLever(unittest.TestCase):
+@unittest.skipUnless(os.environ.get('APPSHELF_DISPOSABLE_CLI_TESTS') == '1',
+                     'Destructive integration tests require a disposable installation')
+class TestAppShelf(unittest.TestCase):
     def setUp(self):
         self.cwd = os.environ.get('GITHUB_WORKSPACE', os.path.dirname(os.path.abspath(__file__)))
         self.testfilesPath = os.path.join(self.cwd, 'testfiles')
@@ -17,8 +19,8 @@ class TestGearLever(unittest.TestCase):
         pass
     
     def runCommand(self, command: list[str]):
-        print('Running ' + ' '.join(['flatpak', 'run', 'it.mijorus.gearlever', *command]))
-        output = subprocess.run(['flatpak', 'run', 'it.mijorus.gearlever', *command], stdout=subprocess.PIPE, 
+        print('Running ' + ' '.join(['flatpak', 'run', 'io.github.derlocke_ng.AppShelf', *command]))
+        output = subprocess.run(['flatpak', 'run', 'io.github.derlocke_ng.AppShelf', *command], stdout=subprocess.PIPE,
             stderr=subprocess.PIPE)
         output_err = output.stderr.decode().strip()
 

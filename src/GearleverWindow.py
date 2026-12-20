@@ -17,7 +17,7 @@
 
 import logging
 
-from .lib.constants import APP_ID
+from .lib.constants import RESOURCE_PATH
 from .InstalledAppsList import InstalledAppsList
 from .AppDetails import AppDetails
 from .MultiInstall import MultiInstall
@@ -48,7 +48,7 @@ class GearleverWindow(Adw.Window):
         self.app_lists_stack = Adw.ViewStack()
 
         self.titlebar = Adw.HeaderBar()
-        self.view_title_widget = Adw.ViewSwitcherTitle(stack=self.app_lists_stack)
+        self.view_title_widget = Adw.WindowTitle(title='AppShelf')
         self.open_appimage_button_child = Adw.ButtonContent(icon_name='gl-plus-symbolic', 
                                                             tooltip_text=self.open_appimage_tooltip, label=_('Open'))
 
@@ -59,7 +59,7 @@ class GearleverWindow(Adw.Window):
             child=self.open_appimage_button_child
         )
 
-        menu_obj = Gtk.Builder.new_from_resource('/it/mijorus/gearlever/gtk/main-menu.ui')
+        menu_obj = Gtk.Builder.new_from_resource(f'{RESOURCE_PATH}/gtk/main-menu.ui')
         self.menu_button = Gtk.MenuButton(icon_name='open-menu', menu_model=menu_obj.get_object('primary_menu'))
 
         self.url_import = UrlImport(self, self.on_url_downloaded)
@@ -79,7 +79,7 @@ class GearleverWindow(Adw.Window):
         toolbar_view = Adw.ToolbarView()
         toolbar_view.add_top_bar(self.titlebar)
 
-        self.set_title('Gear lever')
+        self.set_title('AppShelf')
         self.set_default_size(700, 700)
 
         self.toast_overlay = Adw.ToastOverlay()
@@ -125,7 +125,7 @@ class GearleverWindow(Adw.Window):
         # change visible child of the container stack
         self.container_stack.connect('notify::visible-child', self.on_container_stack_change)
 
-        builder = Gtk.Builder.new_from_resource('/it/mijorus/gearlever/gtk/drag-drop.ui')
+        builder = Gtk.Builder.new_from_resource(f'{RESOURCE_PATH}/gtk/drag-drop.ui')
         self.drag_drop_ui = builder.get_object('drag-drop')
 
         self.drop_target_controller = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
@@ -193,7 +193,7 @@ class GearleverWindow(Adw.Window):
             return True
 
         utils.send_notification(
-            Gio.Notification.new('Unsupported file type: Gear lever can\'t handle these types of files.')
+            Gio.Notification.new('Unsupported file type: AppShelf can\'t handle these types of files.')
         )
 
         return False
@@ -263,7 +263,6 @@ class GearleverWindow(Adw.Window):
             self.open_url_button.set_sensitive(not self.app_details.installing)
             self.installed_apps_list.refresh_list()
 
-        self.view_title_widget.set_visible(not in_app_details)
 
     def on_drop_event(self, widget, value, x, y):
         if isinstance(value, Gdk.FileList):
@@ -338,7 +337,7 @@ class GearleverWindow(Adw.Window):
         self.url_import.cancel()
         if self.update_queue.busy or self.app_details.installing:
             # Keep the application and its temporary files alive until the last
-            # job finishes. Activating Gear Lever again presents this same window.
+            # job finishes. Activating AppShelf again presents this same window.
             self.set_visible(False)
             return True
 

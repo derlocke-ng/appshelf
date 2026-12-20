@@ -23,7 +23,7 @@
              <property name="halign">center</property>
              <child>
                  <object class="GtkLabel">
-                     <property name="label" translatable="yes">Hi, welcome to Gear lever</property>
+                     <property name="label" translatable="yes">Hi, welcome to AppShelf</property>
                      <property name="halign">center</property>
                      <style>
                          <class name="title-1" />

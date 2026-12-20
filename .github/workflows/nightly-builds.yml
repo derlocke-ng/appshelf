@@ -14,12 +14,12 @@ jobs:
       - name: Generate release tag
         id: tag
         run: |
-          echo "::set-output name=release_tag::gearlever_nightly_$(date +"%Y.%m.%d_%H-%M")"
+          echo "::set-output name=release_tag::appshelf_nightly_$(date +"%Y.%m.%d_%H-%M")"
       - uses: actions/checkout@v3
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6.1
         with:
-          bundle: gearlever.flatpak
-          manifest-path: it.mijorus.gearlever.json
+          bundle: appshelf.flatpak
+          manifest-path: io.github.derlocke_ng.AppShelf.json
       - name: Publish pre-release package
         uses: softprops/action-gh-release@v1
         env:
@@ -27,5 +27,5 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.release_tag }}
           prerelease: true
-          files: gearlever.flatpak
+          files: appshelf.flatpak
 

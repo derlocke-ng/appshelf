@@ -20,7 +20,7 @@
              </child>
              <child>
                  <object class="GtkLabel">
-                     <property name="label" translatable="yes">Set Gear lever as default</property>
+                     <property name="label" translatable="yes">Set AppShelf as default</property>
                      <property name="halign">center</property>
                      <style>
                          <class name="title-1" />
@@ -37,7 +37,7 @@
              </child>
              <child>
                  <object class="GtkLabel">
-                     <property name="label" translatable="yes">Use the right-click menu to set Gear lever as the default app for ".appimage" files</property>
+                     <property name="label" translatable="yes">Use the right-click menu to set AppShelf as the default app for ".appimage" files</property>
                      <property name="halign">center</property>
                      <property name="justify">center</property>
                      <property name="wrap">true</property>
