@@ -109,8 +109,6 @@ AppShelf builds on [Gear Lever 4.6.2](https://github.com/mijorus/gearlever/tree/
 
 [derlocke-ng](https://github.com/derlocke-ng) created and maintains AppShelf. Their experience managing AppImages shaped two of the fork’s main features, direct downloads from URLs and an update queue that keeps working while you browse other apps.
 
-During hands-on testing on their Linux desktop, derlocke-ng caught and reported a GitHub rate-limit error. They also edited the Flatpak manifest and set the project’s dependency and release policy.
-
 The [GNU General Public License, version 3 or later](COPYING) applies to AppShelf and its changes to Gear Lever.
 
 > [!NOTE]
