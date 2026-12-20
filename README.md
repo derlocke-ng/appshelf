@@ -93,7 +93,9 @@ To publish, open [Build and release AppShelf](https://github.com/derlocke-ng/app
 
 Add release notes or leave the field blank to use recent commit subjects. The workflow updates Meson, AppStream and the installation instructions. After the build and tests pass, it commits the version, tags that commit and publishes the Flatpak and checksum. If `main` changes during the build, start a new run. Pushing a matching version tag manually also remains supported.
 
-[Check AppShelf dependencies](https://github.com/derlocke-ng/appshelf/actions/workflows/dependencies.yml) compares pinned Python packages, native sources and GitHub Actions with their latest stable versions on the first of each month. The scheduled job maintains one issue assigned to the repository owner. An unchanged report stays quiet. Major changes are highlighted. A manual run only shows a summary. Updating dependencies and checksums remains a separate decision.
+[Check AppShelf dependencies](https://github.com/derlocke-ng/appshelf/actions/workflows/dependencies.yml) checks Python packages, native sources and GitHub Actions on the first of each month. It reports **new major versions only**. It prefers releases explicitly marked LTS in the latest 100 GitHub releases. If there is no such release, it reports stable major versions. The current Python dependencies have no identified LTS channel.
+
+The scheduled job maintains one issue assigned to the repository owner. A new patch or minor version within the same major line stays quiet. A manual run shows exact versions without posting. Date-based releases of 7-Zip and certifi are excluded from major alerts. Review security fixes separately. Dependency versions and checksums stay pinned until a maintainer updates them.
 
 ## Support AppShelf
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report newer stable releases for AppShelf's Flatpak sources and CI actions."""
+"""Report new major versions, preferring releases explicitly marked LTS."""
 
 import argparse
 import json
@@ -11,12 +11,13 @@ from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from packaging.utils import parse_sdist_filename, parse_wheel_filename
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / 'io.github.derlocke_ng.AppShelf.json'
 GITHUB = 'https://api.github.com/repos/'
+LTS_SUFFIX = re.compile(r'[-.]lts$', re.I)
 
 
 def sources(module, directory):
@@ -81,21 +82,45 @@ def fetch(url):
         return json.load(response)
 
 
-def change(name, current, latest):
-    if name in ('certifi', 'ip7z/7zip'):
-        return 'Version'
-    if current.major != latest.major:
-        return '**Major**'
-    return 'Minor' if current.minor != latest.minor else 'Patch'
+def github_target(name):
+    # A project's latest regular release can be ahead of its LTS line.
+    # Only accept a designation on the release itself, never a mention of
+    # another project's LTS runtime in the changelog.
+    releases = fetch(f'{GITHUB}{name}/releases?per_page=100')
+    project = re.escape(name.split('/')[-1])
+    candidates = []
+    for release in releases:
+        if release.get('prerelease') or release.get('draft'):
+            continue
+        tag = release['tag_name']
+        base = LTS_SUFFIX.sub('', tag)
+        try:
+            version = Version(base.removeprefix('boost-'))
+        except InvalidVersion:
+            continue  # Older tags may use a different naming scheme.
+        if version.is_prerelease:
+            continue
+        title = (release.get('name') or '').strip()
+        number = re.escape(base.removeprefix('v'))
+        label = re.sub(rf'^(?:{project}\s+)?v?{number}\s*[-:]?\s*', '', title, flags=re.I)
+        lts = base != tag or label.strip('()[] ').casefold() in ('lts', 'long term support', 'long-term support')
+        candidates.append((lts, version, tag))
+    if not candidates:
+        raise ValueError('No stable release with a recognizable version')
+    return max(candidates)  # Prefer LTS, then the highest matching version.
 
 
-def check(kind, name, pin):
+def check(kind, name, pin, *, series_only=False):
     if kind == 'pypi':
         info = fetch(f'https://pypi.org/pypi/{name}/json')['info']
         tag = info['version']
         if info.get('yanked'):
             raise ValueError(f'Latest PyPI release {tag} is yanked')
-        url = f'https://pypi.org/project/{name}/{quote(tag, safe="")}/'
+        latest = Version(tag)
+        lts = False  # None of the tracked Python packages publishes an LTS channel.
+        url = f'https://pypi.org/project/{name}/'
+        if not series_only:
+            url += quote(tag, safe='') + '/'
     else:
         if kind == 'git':
             tags = fetch(f'{GITHUB}{name}/tags?per_page=100')
@@ -103,20 +128,22 @@ def check(kind, name, pin):
             if tag is None:
                 raise ValueError(f'No release tag for {pin}')
             pin = tag
-        release = fetch(f'{GITHUB}{name}/releases/latest')
-        if release.get('prerelease') or release.get('draft'):
-            raise ValueError('Expected a stable GitHub release')
-        tag = release['tag_name']
-        url = f'https://github.com/{name}/releases/tag/{quote(tag, safe="")}'
+        lts, latest, tag = github_target(name)
+        url = f'https://github.com/{name}/releases'
+        if not series_only:
+            url += '/tag/' + quote(tag, safe='')
 
-    current = Version(pin.removeprefix('boost-'))
-    latest = Version(tag.removeprefix('boost-'))
-    if latest.is_prerelease or latest <= current:
+    current = Version(LTS_SUFFIX.sub('', pin.removeprefix('boost-')))
+    if name in ('certifi', 'ip7z/7zip') or latest.is_prerelease or latest.major <= current.major:
         return None
-    return f'| [{name}]({url}) | `{pin}` | `{tag}` | {change(name, current, latest)} |'
+    if series_only:
+        # A patch to an already reported major must not generate another alert.
+        pin, tag = f'{current.major}.x', f'{latest.major}.x'
+    channel = 'LTS' if lts else 'Stable'
+    return f'| [{name}]({url}) | `{pin}` | `{tag}` | {channel} |'
 
 
-def main(output):
+def main(output, *, series_only=False):
     rows = []
     try:
         pins = dependencies()
@@ -125,7 +152,7 @@ def main(output):
         return 1
     for kind, name, pin in pins:
         try:
-            row = check(kind, name, pin)
+            row = check(kind, name, pin, series_only=series_only)
         except (OSError, KeyError, TypeError, ValueError) as error:
             print(f'Could not check {name}: {error}', file=sys.stderr)
             return 1
@@ -135,13 +162,13 @@ def main(output):
     report = ''
     if rows:
         report = '\n'.join([
-            '| Dependency | Pinned | Latest stable | Change |',
+            '| Dependency | Current | New major | Channel |',
             '| --- | --- | --- | --- |',
             *rows,
             '',
         ])
     output.write_text(report, encoding='utf-8')
-    print(f'Checked {len(pins)} dependencies. Found {len(rows)} updates.')
+    print(f'Checked {len(pins)} dependencies and found {len(rows)} major update{"s" if len(rows) != 1 else ""}.')
     print(report, end='')
     return 0
 
@@ -149,4 +176,6 @@ def main(output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('report', type=Path)
-    sys.exit(main(parser.parse_args().report))
+    parser.add_argument('--series-only', action='store_true', help='Group notifications by major version')
+    args = parser.parse_args()
+    sys.exit(main(args.report, series_only=args.series_only))

@@ -14,13 +14,13 @@ state=$(jq -r '.state // empty' <<< "$existing")
 if [[ -z "$report" ]]; then
     if [[ "$state" == open ]]; then
         gh api --silent -X PATCH "$issues/$number" -f state=closed -f body="$marker
-All tracked dependencies are current."
+No new major versions match the LTS preference."
     fi
     exit 0
 fi
 
 body="$marker
-Newer stable versions are available. This monthly check does not change installed packages or publish releases.
+New major versions are available. AppShelf prefers LTS where the publisher designates it. Otherwise the table shows stable major versions. Run the [manual check](https://github.com/$GITHUB_REPOSITORY/actions/workflows/dependencies.yml) for exact versions. No updates are installed automatically.
 
 $report"
 if [[ -z "$number" ]]; then

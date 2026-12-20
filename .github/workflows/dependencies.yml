@@ -18,18 +18,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Read stable versions and compare with the packaged sources
+      - name: Check for newer major versions and prefer LTS
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends python3-packaging
-          /usr/bin/python3 -B build-aux/check_updates.py report.md
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            options+=(--series-only)
+          fi
+          /usr/bin/python3 -B build-aux/check_updates.py "${options[@]}" report.md
           if [[ -s report.md ]]; then
             cat report.md >> "$GITHUB_STEP_SUMMARY"
           else
-            echo 'All tracked dependencies are current.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'No new major versions match the LTS preference.' >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "report=ok:$(base64 -w0 report.md)" >> "$GITHUB_OUTPUT"
 
