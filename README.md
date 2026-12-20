@@ -93,9 +93,11 @@ To publish, open [Build and release AppShelf](https://github.com/derlocke-ng/app
 
 Add release notes or leave the field blank to use recent commit subjects. The workflow updates Meson, AppStream and the installation instructions. After the build and tests pass, it commits the version, tags that commit and publishes the Flatpak and checksum. If `main` changes during the build, start a new run. Pushing a matching version tag manually also remains supported.
 
-[Check AppShelf dependencies](https://github.com/derlocke-ng/appshelf/actions/workflows/dependencies.yml) checks Python packages, native sources and GitHub Actions on the first of each month. It reports **new major versions only**. It prefers releases explicitly marked LTS in the latest 100 GitHub releases. If there is no such release, it reports stable major versions. The current Python dependencies have no identified LTS channel.
+[Check AppShelf dependencies](https://github.com/derlocke-ng/appshelf/actions/workflows/dependencies.yml) maintains one issue assigned to the repository owner. It comments only when new entries appear. Run it manually to see exact versions without posting. Dependency versions and checksums stay pinned until a maintainer updates them.
 
-The scheduled job maintains one issue assigned to the repository owner. A new patch or minor version within the same major line stays quiet. A manual run shows exact versions without posting. Date-based releases of 7-Zip and certifi are excluded from major alerts. Review security fixes separately. Dependency versions and checksums stay pinned until a maintainer updates them.
+- **Monthly** on the first of the month, the workflow reports new major versions of Python packages, native dependencies and GitHub Actions. It prefers explicit LTS releases when available and otherwise uses stable releases. It skips date-based versions of 7-Zip and certifi.
+- **Daily** the workflow checks newer stable releases of native dependencies and commit-pinned Actions for published security fixes, including minor and patch releases. It considers the latest 100 GitHub releases per project and also reads the 7-Zip and Boost release notes. The issue links to public announcements for review. This can miss unlabelled fixes or include changes unrelated to AppShelf.
+- **Python security alerts** come separately through [GitHub Dependabot](https://github.com/derlocke-ng/appshelf/security/dependabot). The build tests check that `requirements.txt` matches the Python packages bundled in the Flatpak. Choose delivery options in [GitHub notification settings](https://github.com/settings/notifications).
 
 ## Support AppShelf
 

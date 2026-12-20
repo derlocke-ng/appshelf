@@ -3,6 +3,7 @@ name: Check AppShelf dependencies
 on:
   schedule:
     - cron: '23 8 1 * *'
+    - cron: '41 7 * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,27 +15,46 @@ jobs:
     timeout-minutes: 10
     outputs:
       report: ${{ steps.check.outputs.report }}
+      channel: ${{ steps.check.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check for newer major versions and prefer LTS
+      - name: Check major versions or published security releases
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends python3-packaging
-          options=()
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            options+=(--series-only)
+          check_updates() {
+            local channel=$1
+            shift
+            /usr/bin/python3 -B build-aux/check_updates.py "$@" report.md
+            if [[ "$channel" == security ]]; then
+              echo '## Upstream security releases (native tools and Actions)' >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo '## New major versions (LTS preferred)' >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [[ -s report.md ]]; then
+              cat report.md >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo 'No matching releases found.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo >> "$GITHUB_STEP_SUMMARY"
+          }
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            check_updates major
+            check_updates security --security
+            exit 0
           fi
-          /usr/bin/python3 -B build-aux/check_updates.py "${options[@]}" report.md
-          if [[ -s report.md ]]; then
-            cat report.md >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'No new major versions match the LTS preference.' >> "$GITHUB_STEP_SUMMARY"
-          fi
+          case "$SCHEDULE" in
+            '23 8 1 * *') channel=major; check_updates major --series-only ;;
+            '41 7 * * *') channel=security; check_updates security --security ;;
+            *) exit 1 ;;
+          esac
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "report=ok:$(base64 -w0 report.md)" >> "$GITHUB_OUTPUT"
 
   notify:
@@ -53,7 +73,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT: ${{ needs.check.outputs.report }}
+          CHANNEL: ${{ needs.check.outputs.channel }}
         run: |
           [[ "$REPORT" == ok:* ]]
           printf '%s' "${REPORT#ok:}" | base64 --decode > report.md
-          bash build-aux/report-updates.sh report.md
+          python3 -B build-aux/report_updates.py "$CHANNEL" report.md

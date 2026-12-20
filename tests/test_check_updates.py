@@ -12,6 +12,16 @@ checker = import_module('build-aux.check_updates')
 
 
 class CheckUpdatesTests(unittest.TestCase):
+    def test_requirements_match_bundled_python_sources(self):
+        bundled = [
+            f'{name}=={version}'
+            for kind, name, version in checker.sources('python3-requirements.json', checker.ROOT)
+            if kind == 'pypi'
+        ]
+        lines = (checker.ROOT / 'requirements.txt').read_text().splitlines()
+        pins = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith('#')]
+        self.assertCountEqual(pins, bundled)
+
     def test_discovers_nested_sources_and_deduplicates_actions(self):
         names = [name for kind, name, pin in checker.dependencies()]
         self.assertEqual(names, sorted(set(names)))
@@ -116,6 +126,72 @@ class CheckUpdatesTests(unittest.TestCase):
                 self.assertEqual(checker.main(output), 1)
             self.assertIn('second', errors.getvalue())
             output.write_text.assert_not_called()
+
+    def test_security_patch_survives_later_routine_releases(self):
+        releases = [
+            {'tag_name': 'v3.0-lts', 'name': 'New version'},
+            {'tag_name': 'v2.6.1', 'body': 'No security fixes.'},
+            {'tag_name': 'v2.6.0', 'name': 'Security update'},
+            {'tag_name': 'v2.5.5', 'body': 'Security fixes', 'draft': True},
+            {'tag_name': 'v2.5.4', 'body': 'Security fixes', 'prerelease': True},
+            {'tag_name': 'v2.5.3rc1', 'body': 'Security fixes'},
+            {'tag_name': 'v2.5.2', 'body': 'Routine changes'},
+            {'tag_name': 'v2.5.1', 'body': '## Security\nAnnouncement text.'},
+            {'tag_name': 'v2.5.0', 'body': 'Security patches'},
+            {'tag_name': 'v2.4.0', 'body': 'Security release'},
+        ]
+        tags = [{'name': 'v2.5.0', 'commit': {'sha': 'abc'}}]
+        with patch.object(checker, 'fetch', side_effect=[tags, releases]):
+            rows = checker.security_releases('git', 'test/app', 'abc')
+        self.assertEqual(rows, [
+            '| test/app | [v2.5.1](https://github.com/test/app/releases/tag/v2.5.1) |',
+            '| test/app | [v2.6.0](https://github.com/test/app/releases/tag/v2.6.0) |',
+        ])
+
+    def test_calendar_releases_use_only_their_own_history(self):
+        history = ('26.08   2026-08-01\nRoutine fixes\n'
+                   '26.07   2026-07-01\nSecurity patches\n'
+                   '26.06   2026-06-01\nSecurity patches\n')
+        releases = [{'tag_name': tag} for tag in ('26.08', '26.07', '26.06')]
+        with patch.object(checker, 'fetch', return_value=releases), \
+                patch.object(checker, 'release_text', return_value=history) as read:
+            rows = checker.security_releases('github', 'ip7z/7zip', '26.06')
+        read.assert_called_once_with(checker.SEVEN_ZIP_HISTORY)
+        self.assertEqual(len(rows), 1)
+        self.assertIn('[26.07]', rows[0])
+
+    def test_boost_uses_publisher_spelling_and_ignores_newsletter(self):
+        releases = [{'tag_name': 'boost-1.91.0-1'}, {'tag_name': 'boost-1.90.0'}]
+        footer = '<section class="release-detail__bottom-cards">Subscribe for security patches</section>'
+        pages = ['<p>Security <b>fix</b></p>' + footer, '<p>New features</p>' + footer]
+        with patch.object(checker, 'fetch', return_value=releases), \
+                patch.object(checker, 'release_text', side_effect=pages):
+            rows = checker.security_releases('github', 'boostorg/boost', '1.87.0')
+        self.assertEqual(rows, [
+            '| boostorg/boost | [boost-1.91.0-1](https://www.boost.org/releases/1.91.0-1/) |',
+        ])
+
+    def test_security_report_excludes_python_and_omits_release_prose(self):
+        pins = [('pypi', 'requests', '2.32.5'), ('github', 'actions/checkout', 'v7.0.1')]
+        release = {'tag_name': 'v7.0.2', 'body': 'Security fix. Extra text.'}
+        output = Mock()
+        with patch.object(checker, 'dependencies', return_value=pins), \
+                patch.object(checker, 'fetch', return_value=[release]) as get, redirect_stdout(io.StringIO()):
+            self.assertEqual(checker.main(output, security=True), 0)
+        get.assert_called_once_with(checker.GITHUB + 'actions/checkout/releases?per_page=100')
+        report = output.write_text.call_args.args[0]
+        self.assertIn('| Dependency | Security release |', report)
+        self.assertIn('| actions/checkout | [v7.0.2]', report)
+        self.assertNotIn('Extra text', report)
+
+    def test_missing_publisher_notes_do_not_clear_existing_results(self):
+        pins = [('github', 'ip7z/7zip', '26.06')]
+        output = Mock()
+        with patch.object(checker, 'dependencies', return_value=pins), \
+                patch.object(checker, 'fetch', return_value=[{'tag_name': '26.07'}]), \
+                patch.object(checker, 'release_text', return_value=''), redirect_stderr(io.StringIO()):
+            self.assertEqual(checker.main(output, security=True), 1)
+        output.write_text.assert_not_called()
 
     def test_only_github_receives_token(self):
         with patch.dict(os.environ, GH_TOKEN='fixture'), \
