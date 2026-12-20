@@ -69,7 +69,7 @@
             ]
         },
         {
-            "name": "gearlever",
+            "name": "appshelf",
             "builddir": true,
             "buildsystem": "meson",
             "sources": [
