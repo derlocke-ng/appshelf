@@ -36,7 +36,7 @@ done
 
 # No access to the user's apps, display, session bus or external network.
 # Broadway gives GTK a private display without requiring an X server.
-flatpak run --sandbox --unshare=network --command=sh --filesystem="$stage:ro" \
+flatpak run --sandbox --die-with-parent --unshare=network --command=sh --filesystem="$stage:ro" \
     --cwd="$stage" it.mijorus.gearlever -ec '
     HOME=$(mktemp -d)
     export HOME GEARLEVER_TEST_HOME="$HOME" GSETTINGS_SCHEMA_DIR="$HOME"
@@ -46,6 +46,15 @@ flatpak run --sandbox --unshare=network --command=sh --filesystem="$stage:ro" \
     mkdir -p "$XDG_CONFIG_HOME"
     glib-compile-resources --sourcedir=src --target="$HOME/gearlever.gresource" src/gearlever.gresource.xml
     glib-compile-schemas --targetdir="$HOME" .
+    stop_test_display() {
+        kill "$display_pid" 2>/dev/null || true
+        wait "$display_pid" 2>/dev/null || true
+    }
     gtk4-broadwayd --unixsocket="$HOME/ui.socket" :17 &
+    display_pid=$!
+    trap stop_test_display EXIT
+    trap "exit 129" HUP
+    trap "exit 130" INT
+    trap "exit 143" TERM
     dbus-run-session -- python3 -B -m unittest discover -s tests -v "$@"
 ' sh "$@"
