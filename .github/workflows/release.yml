@@ -101,6 +101,22 @@ jobs:
           test -s "$files/share/gearlever/gearlever.gresource"
           test -s "$files/share/glib-2.0/schemas/gschemas.compiled"
 
+      - name: Verify the networking libraries inside the Flatpak
+        run: |
+          dbus-run-session -- flatpak run --user --sandbox --unshare=network --command=python3 \
+            io.github.derlocke_ng.AppShelf -B -c '
+          import ssl, sys
+          import certifi, charset_normalizer, idna, requests, urllib3
+
+          pins = dict(line.strip().split("==") for line in sys.stdin if "==" in line)
+          for module in (certifi, charset_normalizer, idna, requests, urllib3):
+              name = module.__name__.replace("_", "-")
+              print(name, module.__version__, module.__file__)
+              if module.__version__ != pins[name] or not module.__file__.startswith("/app/"):
+                  raise SystemExit(f"Expected bundled {name}=={pins[name]}")
+          ssl.create_default_context(cafile=requests.certs.where())
+          ' < "$RUNNER_TEMP/source/requirements.txt"
+
       - name: Run isolated extraction, update and import tests
         run: |
           # Only the test fixture needs a writer. The bundle contains the
