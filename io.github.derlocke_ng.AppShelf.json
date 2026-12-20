@@ -74,8 +74,9 @@
             "buildsystem": "meson",
             "sources": [
                 {
-                    "type": "dir",
-                    "path": "./"
+                    "type": "git",
+                    "url": "https://github.com/derlocke-ng/appshelf.git",
+                    "commit": "02b0f678138997cb2e3b02e4b74f1adf98b5516d"
                 }
             ]
         }
