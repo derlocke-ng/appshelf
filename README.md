@@ -69,9 +69,9 @@ AppShelf has its own Flatpak ID, preferences and update sources. You can keep Ge
 
 **Permissions.** AppShelf uses the network for downloads and update checks. It requests read and write access to host files so it can manage AppImages outside your home folder. It can run host commands through the Flatpak service to launch apps, detect running processes and refresh desktop entries.
 
-The development build stores temporary downloads in AppShelf’s cache so you can launch a preview before installing it. It extracts metadata in Flatpak’s private temporary directory. The published v0.1.1 bundle still requests access to the host’s shared `/tmp` directory.
+Starting with 0.1.2, AppShelf stores temporary downloads in its own cache so you can preview an AppImage before installing it. It extracts metadata in Flatpak’s private temporary directory and no longer requests access to the host’s shared `/tmp` directory.
 
-The development build compiles 7-Zip, DwarFS and the SquashFS extractor from pinned sources. The first build also downloads and compiles the Boost libraries used by DwarFS. Two parallel jobs keep memory usage down on smaller machines.
+The Flatpak build compiles 7-Zip, DwarFS and the SquashFS extractor from pinned sources. The first build also downloads and compiles the Boost libraries used by DwarFS. Two parallel jobs keep memory usage down on smaller machines.
 
 ## Testing
 
