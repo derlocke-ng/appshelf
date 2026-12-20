@@ -107,11 +107,16 @@ Add release notes or leave the field blank to use recent commit subjects. The wo
 
 AppShelf builds on [Gear Lever 4.6.2](https://github.com/mijorus/gearlever/tree/4.6.2). Thank you to [Lorenzo Paderi (mijorus)](https://github.com/mijorus), the developers, translators, designers and testers who made Gear Lever possible. The original Git history, copyright notices and translator credits are preserved.
 
-[derlocke-ng](https://github.com/derlocke-ng) maintains this fork independently. The [GNU General Public License, version 3 or later](COPYING) applies to AppShelf and its changes to Gear Lever.
+[derlocke-ng](https://github.com/derlocke-ng) created and maintains AppShelf. Their experience managing AppImages shaped two of the fork’s main features, direct downloads from URLs and an update queue that keeps working while you browse other apps.
+
+During hands-on testing on their Linux desktop, derlocke-ng caught and reported a GitHub rate-limit error. They also edited the Flatpak manifest and set the project’s dependency and release policy.
+
+The [GNU General Public License, version 3 or later](COPYING) applies to AppShelf and its changes to Gear Lever.
 
 > [!NOTE]
-> Made with the help of AI (OpenAI Codex) and tested before each release.
-> AI assistance was used extensively for the AppShelf changes, including URL import, update handling, tests, branding, local packaging, metadata and documentation. The screenshots show the running application with sample data.
+> **AI disclosure**
+>
+> derlocke-ng used OpenAI Codex extensively to implement URL import and update handling, write automated tests, and prepare the branding, Flatpak packaging, release workflows, metadata and documentation. The screenshots show the running application with sample data.
 >
 > Mistakes can still happen. Please [report issues](https://github.com/derlocke-ng/appshelf/issues)
 > with the AppShelf version, Linux distribution and steps to reproduce. Remove personal paths and private download links from logs before sharing them.
