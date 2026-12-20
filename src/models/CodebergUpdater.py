@@ -2,27 +2,23 @@ import logging
 import requests
 import os
 from fnmatch import fnmatch
-from typing import Optional
 from urllib.parse import urlsplit
 from gi.repository import Adw
 
 from ..lib import json_config
 from ..lib.ini_config import Config
 from .UpdateManager import UpdateManager
-from .StaticFileUpdater import StaticFileUpdater
 from ..components.AdwEntryRowDefault import AdwEntryRowDefault
 
 # Example:
 # https://codeberg.org/sonusmix/sonusmix/
 
 class CodebergUpdater(UpdateManager):
-    staticfile_manager: Optional[StaticFileUpdater]
     label = 'Codeberg'
     name = 'CodebergUpdater'
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.staticfile_manager = None
         self.embedded = False
         self.repo_url_row = None
         self.repo_filename_row = None
@@ -69,25 +65,14 @@ class CodebergUpdater(UpdateManager):
             Config.set_app_update_config(self.el, self, config)
 
     def download(self, status_update_cb) -> tuple[str, str]:
+        self._check_cancelled()
         target_asset = self.fetch_target_asset()
         if not target_asset:
             raise Exception(f'Missing target_asset for {self.name} instance')
 
         dwnl = target_asset['browser_download_url']
-        self.staticfile_manager = StaticFileUpdater(self.el, dwnl)
-        fname, etag = self.staticfile_manager.download(status_update_cb)
-
-        self.staticfile_manager = None
+        fname, _ = self._download_url(dwnl, status_update_cb)
         return fname, target_asset['id']
-
-    def cancel_download(self):
-        if self.staticfile_manager:
-            self.staticfile_manager.cancel_download()
-            self.staticfile_manager = None
-
-    def cleanup(self):
-        if self.staticfile_manager:
-            self.staticfile_manager.cleanup()
 
     def fetch_target_asset(self):
         conf = self.get_config()
@@ -110,13 +95,9 @@ class CodebergUpdater(UpdateManager):
         else:
             rel_url += '?pre-release=exclude&draft=exclude'
 
-        try:
-            rel_data_resp = requests.get(rel_url)
+        with requests.get(rel_url, timeout=self.REQUEST_TIMEOUT) as rel_data_resp:
             rel_data_resp.raise_for_status()
             rel_data = rel_data_resp.json()
-        except Exception as e:
-            logging.error(e)
-            return
 
         logging.debug(f'Found {len(rel_data)} releases from {rel_url}')
         if not rel_data:

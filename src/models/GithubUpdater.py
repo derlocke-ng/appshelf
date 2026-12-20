@@ -3,15 +3,12 @@ import requests
 import os
 import re
 import fnmatch
-from typing import Optional, Literal
 from gi.repository import Adw, Gio
 from urllib.parse import urlsplit
 
 from ..lib.utils import get_file_hash
 from ..lib import json_config
 from ..lib.ini_config import Config
-from ..providers.AppImageProvider import AppImageProvider, AppImageListElement
-from .Models import DownloadInterruptedException
 
 from .UpdateManager import UpdateManager
 from .StaticFileUpdater import StaticFileUpdater
@@ -19,13 +16,11 @@ from ..components.AdwEntryRowDefault import AdwEntryRowDefault
 
 class GithubUpdater(UpdateManager):
     handles_embedded = 'gh-releases-zsync|'
-    staticfile_manager: Optional[StaticFileUpdater]
     label = 'Github'
     name = 'GithubUpdater'
 
     def __init__(self, el, embedded=False) -> None:
         super().__init__(embedded=embedded, el=el)
-        self.staticfile_manager = None
         self.repo_url_row = None
         self.repo_filename_row = None
         self.allow_prereleases_row = None
@@ -134,25 +129,14 @@ class GithubUpdater(UpdateManager):
         return allow_prereleases
 
     def download(self, status_update_cb) -> tuple[str, str]:
+        self._check_cancelled()
         target_asset = self.fetch_target_asset()
         if not target_asset:
             raise Exception(f'Missing target_asset for {self.name} instance')
 
         dwnl = target_asset['asset']['browser_download_url']
-        self.staticfile_manager = StaticFileUpdater(self.el, dwnl)
-        fname, etag = self.staticfile_manager.download(status_update_cb)
-
-        self.staticfile_manager = None
+        fname, _ = self._download_url(dwnl, status_update_cb)
         return fname, target_asset['asset']['id']
-
-    def cancel_download(self):
-        if self.staticfile_manager:
-            self.staticfile_manager.cancel_download()
-            self.staticfile_manager = None
-
-    def cleanup(self):
-        if self.staticfile_manager:
-            self.staticfile_manager.cleanup()
 
     def fetch_target_asset(self):
         update_data = None
@@ -189,18 +173,11 @@ class GithubUpdater(UpdateManager):
         if not allow_prereleases:
             rel_url += f'/latest'
 
-        try:
-            rel_data_resp = requests.get(rel_url)
+        with requests.get(rel_url, timeout=self.REQUEST_TIMEOUT) as rel_data_resp:
             rel_data_resp.raise_for_status()
             rel_data = rel_data_resp.json()
-            if not allow_prereleases:
-                rel_data = [rel_data]
-        except Exception as e:
-            if 'rate limit exceeded' in str(e):
-                print(str(e))
-
-            logging.error(e)
-            return
+        if not allow_prereleases:
+            rel_data = [rel_data]
 
         release = None
 
@@ -270,8 +247,7 @@ class GithubUpdater(UpdateManager):
         if target_asset:
             if target_asset['zsync']:
                 logging.debug('GithubUpdated: checking zsync file at ' + target_asset['zsync']['browser_download_url'])
-                zsync_file = requests.get(target_asset['zsync']['browser_download_url']).text
-                zsync_file_header = zsync_file.split('\n\n', 1)[0]
+                zsync_file_header = StaticFileUpdater.get_zsync_header(target_asset['zsync']['browser_download_url'])
                 sha_pattern = r"SHA-1:\s*([0-9a-f]{40})"
                 curr_version_hash = get_file_hash(Gio.File.new_for_path(self.el.file_path), alg='sha1')
 

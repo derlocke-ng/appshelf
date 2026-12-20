@@ -3,6 +3,7 @@ import glob
 import re
 import os
 import shutil
+import tempfile
 import filecmp
 import shlex
 from xdg import DesktopEntry
@@ -15,7 +16,7 @@ from ..lib.constants import TMP_DIR
 from ..lib import terminal
 from ..lib.async_utils import idle
 from ..lib.ini_config import Config
-from ..lib.utils import get_giofile_content_type, gio_copy, get_file_hash, \
+from ..lib.utils import get_giofile_content_type, gio_copy, get_file_hash, has_appimage_header, \
     remove_special_chars, get_random_string, get_osinfo, extract_terminal_arguments, show_message_dialog, gnu_naturalsize
 from ..models.Models import AppUpdateElement, InternalError, DownloadInterruptedException
 from typing import Optional, List, TypedDict
@@ -270,7 +271,11 @@ class AppImageProvider():
 
         try:
             extracted_appimage = self._load_appimage_metadata(el)
+            if not extracted_appimage.desktop_entry or not extracted_appimage.desktop_file:
+                raise InternalError(_('The AppImage does not contain a valid desktop entry'))
+            jd_desktop_entry = JdDesktopEntry.from_file(extracted_appimage.desktop_file.get_path())
             version = self._get_app_version(extracted_appimage, return_hash=False)
+            el.version = version
             dest_file_info = extracted_appimage.appimage_file.query_info('*', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS)
 
             # Move .appimage to its default location
@@ -330,7 +335,15 @@ class AppImageProvider():
             dest_appimage_file = Gio.File.new_for_path(
                 os.path.join(appimages_destination_path, appimage_filename))
 
-            if not gio_copy(extracted_appimage.appimage_file, dest_appimage_file):
+            if el.update_logic == AppImageUpdateLogic.REPLACE:
+                # Stage on the destination filesystem. A failed copy (e.g. low
+                # disk space) must leave the previous executable intact.
+                with tempfile.TemporaryDirectory(dir=appimages_destination_path) as staging:
+                    staged = os.path.join(staging, appimage_filename)
+                    shutil.copyfile(extracted_appimage.appimage_file.get_path(), staged)
+                    os.chmod(staged, 0o755)
+                    os.replace(staged, dest_appimage_file.get_path())
+            elif not gio_copy(extracted_appimage.appimage_file, dest_appimage_file):
                 raise InternalError('Error while moving appimage file to the destination folder')
 
             logging.debug(f'file copied to {appimages_destination_path}')
@@ -381,10 +394,6 @@ class AppImageProvider():
 
             el.exec_arguments = ' '.join(exec_arguments)
 
-            jd_desktop_entry = JdDesktopEntry.from_file(
-                extracted_appimage.desktop_file.get_path()
-            )
-
             jd_desktop_entry.TryExec = dest_appimage_file.get_path()
             jd_desktop_entry.Exec = shlex.join([dest_appimage_file.get_path(), *exec_arguments])
 
@@ -420,6 +429,8 @@ class AppImageProvider():
                 el.desktop_entry = DesktopEntry.DesktopEntry(filename=dest_desktop_file_path)
                 el.desktop_file_path = dest_desktop_file_path
                 el.installed_status = InstalledStatus.INSTALLED
+                el.name = el.desktop_entry.getName()
+                el.description = el.desktop_entry.getComment()
 
             if el.updating_from and el.updating_from.env_variables:
                 el.env_variables = el.updating_from.env_variables
@@ -500,7 +511,7 @@ class AppImageProvider():
 
         file_size = os.stat(file.get_path()).st_size
         el = AppImageListElement(
-            name=re.sub(r'\.appimage$', '', app_name, 1, re.IGNORECASE),
+            name=re.sub(r'\.appimage$', '', app_name, count=1, flags=re.IGNORECASE),
             description='',
             version=None,
             provider=self.name,
@@ -583,16 +594,17 @@ class AppImageProvider():
 
     def update_from_url(self, manager, el: AppImageListElement, status_cb: callable) -> AppImageListElement | None:
         try:
-            update_file_path, f_hash = manager.download(status_cb)
-        except DownloadInterruptedException as de:
+            update_file_path, _etag = manager.download(status_cb)
+            return self.install_update(el, update_file_path)
+        except DownloadInterruptedException:
             return None
-        except Exception as e:
-            raise e
+        finally:
+            manager.cleanup()
 
-        update_gfile = Gio.file_new_for_path(update_file_path)
-
-        if not self.can_install_file(update_gfile):
-            raise Exception(_('The downloaded file is not a valid appimage, please check if the provided URL is correct'))
+    def install_update(self, el: AppImageListElement, update_file_path: str) -> AppImageListElement:
+        update_gfile = Gio.File.new_for_path(update_file_path)
+        if not has_appimage_header(update_file_path) or not self.can_install_file(update_gfile):
+            raise InternalError(_('The downloaded file is not a valid appimage, please check if the provided URL is correct'))
 
         list_element = self.create_list_element_from_file(update_gfile, return_new_el=True)
 
@@ -612,13 +624,10 @@ class AppImageProvider():
         running = terminal.host_sh(["ps", "-eo", "exe"])
         spl = running.split('\n')
 
-        for l in spl:
-            l = l.strip()
-
-            if l == el.file_path:
-                return True
-            
-        return False
+        # On systems with a symlinked home, ps may show the canonical path.
+        return bool({el.file_path, os.path.realpath(el.file_path)}.intersection(
+            line.strip() for line in spl
+        ))
 
     # Private methods
     def _run_filepath(self, el: AppImageListElement):

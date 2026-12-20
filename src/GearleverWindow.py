@@ -22,6 +22,8 @@ from .InstalledAppsList import InstalledAppsList
 from .AppDetails import AppDetails
 from .MultiInstall import MultiInstall
 from .MultiUpdate import MultiUpdate
+from .UpdateQueue import UpdateQueue
+from .UrlImport import UrlImport
 from .providers.providers_list import appimage_provider
 from .providers.AppImageProvider import AppImageListElement
 from .models.AppListElement import AppListElement
@@ -60,7 +62,15 @@ class GearleverWindow(Adw.Window):
         menu_obj = Gtk.Builder.new_from_resource('/it/mijorus/gearlever/gtk/main-menu.ui')
         self.menu_button = Gtk.MenuButton(icon_name='open-menu', menu_model=menu_obj.get_object('primary_menu'))
 
+        self.url_import = UrlImport(self, self.on_url_downloaded)
+        self.open_url_button = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='gl-earth', label=_('Open from URL')),
+            tooltip_text=_('Download an AppImage from a direct link')
+        )
+        self.open_url_button.connect('clicked', lambda *_: self.url_import.present())
+
         self.titlebar.pack_start(self.left_button)
+        self.titlebar.pack_start(self.open_url_button)
         self.titlebar.pack_end(self.menu_button)
         self.titlebar.pack_end(self.search_btn)
         
@@ -72,16 +82,18 @@ class GearleverWindow(Adw.Window):
         self.set_title('Gear lever')
         self.set_default_size(700, 700)
 
-        toast_overlay = Adw.ToastOverlay()
+        self.toast_overlay = Adw.ToastOverlay()
+        self.update_queue = UpdateQueue()
+        self.update_queue.connect('finished', self.on_updates_finished)
 
         # Create the "stack" widget for the "installed apps" view
         self.installed_stack = Gtk.Stack()
-        self.app_details = AppDetails()
+        self.app_details = AppDetails(self.update_queue)
         self.app_details.connect('uninstalled-app', self.on_uninstalled_app)
-        self.app_details.connect('update-started', self.on_app_update_started)
-        self.app_details.connect('update-ended', self.on_app_update_ended)
+        self.app_details.connect('installation-ended', self.on_installation_ended)
 
-        self.installed_apps_list = InstalledAppsList()
+        self.installed_apps_list = InstalledAppsList(self.update_queue)
+        self.app_details.connect('source-changed', lambda _, path: self.installed_apps_list.invalidate(path))
         self.installed_apps_list.refresh_list()
         self.installed_apps_list.connect('update-all', self.on_update_all_event)
 
@@ -89,8 +101,7 @@ class GearleverWindow(Adw.Window):
         self.multi_install.connect('show-details', self.on_multi_install_show_details)
         self.multi_install.connect('go-back', self.on_left_button_clicked)
 
-        self.multi_update = MultiUpdate()
-        self.multi_update.connect('go-back', self.on_left_button_clicked)
+        self.multi_update = MultiUpdate(self.update_queue)
 
         self.installed_stack.add_child(self.installed_apps_list)
         self.installed_stack.set_visible_child(self.installed_apps_list)
@@ -131,9 +142,9 @@ class GearleverWindow(Adw.Window):
         self.connect('close-request', self.on_close_request)
         self.connect('notify::maximized', self.on_window_maximixed_changed)
 
-        toast_overlay.set_child(self.container_stack)
+        self.toast_overlay.set_child(self.container_stack)
 
-        toolbar_view.set_content(toast_overlay)
+        toolbar_view.set_content(self.toast_overlay)
         self.set_content(toolbar_view)
 
         if self.settings.get_boolean('is-maximized'):
@@ -146,13 +157,17 @@ class GearleverWindow(Adw.Window):
         self.container_stack.set_transition_type(Adw.LeafletTransitionType.OVER)
         self.container_stack.set_visible_child(self.app_details)
 
-    def on_selected_local_file(self, files: list[Gio.File]) -> bool:
+    def on_url_downloaded(self, path: str) -> bool:
+        self.selected_files_count = 1
+        return self.on_selected_local_file([Gio.File.new_for_path(path)], downloaded=True)
+
+    def on_selected_local_file(self, files: list[Gio.File], downloaded=False) -> bool:
         if files:
             self.container_stack.set_transition_type(
                 Adw.LeafletTransitionType.UNDER if self.from_file else Adw.LeafletTransitionType.OVER
             )
 
-        if len(files) == 1 and self.app_details.set_from_local_file(files[0]):
+        if len(files) == 1 and self.app_details.set_from_local_file(files[0], downloaded=downloaded):
             self.container_stack.set_visible_child(self.app_details)
 
             if self.from_file:
@@ -219,9 +234,10 @@ class GearleverWindow(Adw.Window):
     def on_app_lists_stack_change(self, widget, data):
         pass
 
-    def on_update_all_event(self, *args):
+    def on_update_all_event(self, widget, managers):
+        if not self.update_queue.busy:
+            self.update_queue.enqueue(managers)
         self.container_stack.set_visible_child(self.multi_update)
-        self.multi_update.start()
 
     def on_container_stack_change(self, widget, data):
         in_app_details = self.container_stack.get_visible_child() is self.app_details
@@ -229,18 +245,22 @@ class GearleverWindow(Adw.Window):
         in_multi_update = self.container_stack.get_visible_child() is self.multi_update
         in_apps_list = self.container_stack.get_visible_child() is self.app_lists_stack
 
-        if in_app_details or in_multi_install:
+        self.open_url_button.set_visible(in_apps_list)
+        if in_app_details or in_multi_install or in_multi_update:
             self.left_button.set_icon_name('gl-left-symbolic')
             self.left_button.set_tooltip_text(None)
             self.search_btn.set_visible(False)
-        elif in_multi_update:
-            self.left_button.set_visible(False)
         else:
             self.search_btn.set_visible(True)
             self.left_button.set_visible(True)
             self.left_button.set_child(self.open_appimage_button_child)
 
         if in_apps_list:
+            self.app_details.app_list_element = None
+            self.app_details.update_manager = None
+            if not self.app_details.installing:
+                self.url_import.cleanup()
+            self.open_url_button.set_sensitive(not self.app_details.installing)
             self.installed_apps_list.refresh_list()
 
         self.view_title_widget.set_visible(not in_app_details)
@@ -276,14 +296,23 @@ class GearleverWindow(Adw.Window):
 
         self.on_show_installed_list(widget, data)
 
-    def on_app_update_started(self, *args):
-        self.left_button.set_visible(False)
-        self.left_button.set_sensitive(False)
+    def on_installation_ended(self, widget, el):
+        self.url_import.cleanup()
+        self.open_url_button.set_sensitive(True)
+        if not self.get_visible() and not self.update_queue.busy:
+            self.close()
+        elif self.container_stack.get_visible_child() is self.app_lists_stack:
+            self.installed_apps_list.refresh_list()
 
-    def on_app_update_ended(self, *args):
-        self.left_button.set_visible(True)
-        self.left_button.set_sensitive(True)
-
+    def on_updates_finished(self, queue):
+        if not self.get_visible():
+            utils.send_notification(Gio.Notification.new(queue.summary))
+            if not self.app_details.installing:
+                self.close()
+        elif self.container_stack.get_visible_child() is not self.multi_update:
+            toast = Adw.Toast(title=queue.summary, button_label=_('Details'), use_markup=False)
+            toast.connect('button-clicked', lambda *_: self.container_stack.set_visible_child(self.multi_update))
+            self.toast_overlay.add_toast(toast)
 
     def on_open_file_chooser_response(self, dialog, result):
         try:
@@ -306,7 +335,16 @@ class GearleverWindow(Adw.Window):
         )
 
     def on_close_request(self, widget):
+        self.url_import.cancel()
+        if self.update_queue.busy or self.app_details.installing:
+            # Keep the application and its temporary files alive until the last
+            # job finishes. Activating Gear Lever again presents this same window.
+            self.set_visible(False)
+            return True
+
+        self.url_import.cleanup()
         appimage_provider.extraction_folder_cleanup()
+        return False
 
     def on_window_maximixed_changed(self, *args):
         self.settings.set_boolean('is-maximized', self.is_maximized())

@@ -7,7 +7,6 @@ import logging
 import shlex
 import gi
 import hashlib
-import requests
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
@@ -69,6 +68,13 @@ def get_giofile_content_type(file: Gio.File):
     return file.query_info('standard::', Gio.FileQueryInfoFlags.NONE, None).get_content_type()
 
 
+def has_appimage_header(path: str) -> bool:
+    # A server can return an HTML page even for a URL ending in .AppImage.
+    with open(path, 'rb') as file:
+        header = file.read(11)
+    return header.startswith(b'\x7fELF') and header[8:11] in (b'AI\x01', b'AI\x02')
+
+
 def gio_copy(file: Gio.File, destination: Gio.File):
     logging.debug(f'Copying {file.get_path()} to {destination.get_path()}')
     return file.copy(
@@ -82,15 +88,11 @@ def get_file_hash(file: Gio.File | None, alg='md5', file_path=None) -> str:
     if not file_path:
         file_path = file.get_path()
 
+    digest = hashlib.new(alg)
     with open(file_path, 'rb') as f:
-        if alg == 'md5':
-            return hashlib.md5(f.read()).hexdigest()
-        elif alg == 'sha1':
-            return hashlib.sha1(f.read()).hexdigest()
-        elif alg == 'sha256':
-            return hashlib.sha256(f.read()).hexdigest()
-
-    raise Exception('Invalid hash requested')
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def send_notification(notification=Gio.Notification, tag=None):
@@ -279,20 +281,3 @@ def gnu_naturalsize(value, precision=1):
     
     # Return formatted string (e.g., 953.7M)
     return f"{v:.{precision}f} {suffixes[i]}"
-
-def check_internet(timeout=3):
-    urls = [
-        'https://fedoraproject.org/static/hotspot.txt',
-        'http://fedoraproject.org/static/hotspot.txt',
-    ]
-
-    for url in urls:
-        try:
-            r = requests.get(url=url, timeout=timeout, allow_redirects=False)
-            if r.status_code < 400:
-                return True
-        except Exception:
-            continue
-
-    logging.warning("No internet connection detected")
-    return False

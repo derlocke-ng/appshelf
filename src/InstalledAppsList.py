@@ -1,9 +1,8 @@
-from gi.repository import Gtk, Adw, GObject, Gio, GLib
-from typing import Dict, List, Optional
+from gi.repository import Gtk, Adw, GObject
+from typing import List
 
 import logging
 
-from time import sleep
 from .providers.providers_list import appimage_provider
 from .providers.AppImageProvider import AppImageListElement
 from .models.AppListElement import InstalledStatus
@@ -12,12 +11,12 @@ from .components.CustomComponents import NoAppsFoundRow
 from .components.AppListBoxItem import AppListBoxItem
 from .preferences import Preferences
 from .WelcomeScreen import WelcomeScreen
-from .lib.utils import get_application_window, check_internet
+from .lib.utils import get_application_window
 from .lib.async_utils import _async, idle
 from .models.UpdateManagerChecker import UpdateManagerChecker
 from .models.Settings import Settings
+from .UpdateQueue import UpdateQueue
 
-fetch_updates_cache = None
 
 class InstalledAppsList(Gtk.ScrolledWindow):
     __gsignals__ = {
@@ -28,10 +27,10 @@ class InstalledAppsList(Gtk.ScrolledWindow):
     CHECK_FOR_UPDATES_LABEL = _('Check for updates')
     NO_UPDATES_FOUND_LABEL = _('No updates found')
     CHECKING_FOR_UPDATES_LABEL = _('Checking updates...')
-    NO_CONNECTION_LABEL = _('No Connection')
+    CHECK_FAILED_LABEL = _('Some checks failed')
     UPDATE_ALL_LABEL = _('Update all')
 
-    def __init__(self):
+    def __init__(self, queue: UpdateQueue):
         super().__init__()
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         clamp_size = 600
@@ -39,7 +38,11 @@ class InstalledAppsList(Gtk.ScrolledWindow):
         self.container_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
-        self.updates_fetched = False
+        self.queue = queue
+        self.available = {}
+        self.checking = False
+        self.invalidated = set()
+        queue.connect('changed', self.on_job_changed)
 
         self.installed_apps_list_slot = Gtk.Box()
         self.installed_apps_list = Gtk.ListBox(css_classes=["boxed-list"])
@@ -112,15 +115,12 @@ class InstalledAppsList(Gtk.ScrolledWindow):
 
     def refresh_list(self):
         self.installed_apps_list.remove_all()
-        self.updates_btn.set_label(self.CHECK_FOR_UPDATES_LABEL)
         self.installed_apps_list_rows = []
 
         installed: List[AppImageListElement] = appimage_provider.list_installed()
 
         for i in installed:
             list_row = AppListBoxItem(i, activatable=True, selectable=False, hexpand=True)
-            list_row.set_update_version(i.version, i.size)
-
             list_row.load_icon()
             self.installed_apps_list_rows.append(list_row)
             self.installed_apps_list.append(list_row)
@@ -136,93 +136,95 @@ class InstalledAppsList(Gtk.ScrolledWindow):
         self.installed_apps_list.set_sort_func(lambda r1, r2: self.sort_installed_apps_list(r1, r2))
         self.installed_apps_list.invalidate_sort()
 
-        self.update_all_btn.set_visible(False)
-
-    @_async
-    def fetch_updates(self, cache=False):
-        global fetch_updates_cache
-
-        if not check_internet():
-            def _show_no_connection():
-                self.updates_btn.set_label(self.NO_CONNECTION_LABEL)
-                self.updates_btn.add_css_class('destructive-action')
-                self.updates_btn.set_sensitive(True)
-
-            def _reset_btn():
-                self.updates_btn.set_label(self.CHECK_FOR_UPDATES_LABEL)
-                self.updates_btn.remove_css_class('destructive-action')
-                return GLib.SOURCE_REMOVE
-
-            GLib.idle_add(_show_no_connection)
-            GLib.timeout_add_seconds(3, _reset_btn)
-            return
-
-        logging.debug('Fetching for updates for all apps')
-
-        if cache and fetch_updates_cache:
-            logging.debug('Getting updates list from cache')
-
-            self.complete_updates_fetch(
-                fetch_updates_cache['updatable_filepaths'], 
-                fetch_updates_cache['updatable_apps'], 
-                fetch_updates_cache['updates_available']
-            )
-
-            return
-
-        GLib.idle_add(lambda: self.updates_btn.set_label(self.CHECKING_FOR_UPDATES_LABEL))
-        GLib.idle_add(lambda: self.updates_btn.set_sensitive(False))
-
-        updatable_apps = 0
-        updates_available = 0
-        final_rows = []
-        for row in self.installed_apps_list_rows:
-            manager = UpdateManagerChecker.check_url_for_app(row._app)
-
-            updatable_apps += 1
-            if not manager:
-                continue
-
-            logging.debug(f'Found app with update url: {manager.name}')
-
-            try:
-                status = manager.is_update_available()
-
-                if status:
-                    updates_available += 1
-                    final_rows.append(row)
-            except Exception as e:
-                logging.error(e)
-
-        self.updates_fetched = True
-        updatable_filepaths = [f._app.file_path for f in final_rows]
-        fetch_updates_cache = {
-            'updatable_filepaths': updatable_filepaths, 
-            'updatable_apps': updatable_apps, 
-            'updates_available': updates_available
+        # Keep the last check across navigation, but discard removed/replaced apps.
+        self.available = {
+            app.file_path: manager for app in installed
+            if (manager := self.available.get(app.file_path))
+            and (app.version, app.size) == (manager.el.version, manager.el.size)
         }
-
-        sleep(1)
-        self.complete_updates_fetch(updatable_filepaths, updatable_apps, updates_available)
-
-    @idle
-    def complete_updates_fetch(self, updatable_filepaths: list[str], updatable_apps: int, updates_available: int):
         for row in self.installed_apps_list_rows:
-            if row._app.file_path in updatable_filepaths:
-                row.show_updatable_badge()
+            self.update_row(row)
+        self.update_buttons()
 
-        self.update_all_btn.set_visible(updates_available > 0)
-        if updates_available == 0:
-            self.updates_btn.set_label(self.NO_UPDATES_FOUND_LABEL)
+    def update_row(self, row):
+        path = row._app.file_path
+        job = self.queue.active_job(path)
+        row.update_available_btn.set_visible(not job and path in self.available)
+        if job:
+            row.update_version.set_label(job.label)
         else:
-            self.updates_btn.set_icon_name('gl-arrow-circular-top-right')
+            row.set_update_version(row._app.version, row._app.size)
 
-        if updatable_apps:
-            self.updates_btn.set_sensitive(True)
+    def update_buttons(self):
+        busy = self.queue.busy
+        self.updates_btn.set_sensitive(not busy and not self.checking)
+        self.update_all_btn.set_visible(busy or bool(self.available))
+        self.update_all_btn.set_label(_('View updates') if busy else self.UPDATE_ALL_LABEL)
+        self.update_all_btn.set_sensitive(busy or not self.checking)
+        if self.checking:
+            self.updates_btn.set_label(self.CHECKING_FOR_UPDATES_LABEL)
+        elif self.available or busy:
+            self.updates_btn.set_icon_name('gl-arrow-circular-top-right')
+            self.updates_btn.set_tooltip_text(self.CHECK_FOR_UPDATES_LABEL)
+        else:
+            self.updates_btn.set_label(self.CHECK_FOR_UPDATES_LABEL)
+
+    def invalidate(self, path):
+        if self.checking:
+            self.invalidated.add(path)
+        self.available.pop(path, None)
+
+    def on_job_changed(self, queue, job):
+        path = job.app.file_path
+        if job.result:
+            self.invalidate(path)
+        for row in self.installed_apps_list_rows:
+            if row._app.file_path == path:
+                if job.result:
+                    row._app = job.result
+                self.update_row(row)
+        self.update_buttons()
 
     def on_fetch_updates_btn_clicked(self, *args):
-        self.update_all_btn.set_visible(False)
-        self.fetch_updates()
+        if self.checking or self.queue.busy:
+            return
+
+        self.checking = True
+        self.invalidated.clear()
+        self.update_buttons()
+        self.fetch_updates(sorted((row._app for row in self.installed_apps_list_rows),
+                                  key=lambda app: app.name.lower()))
+
+    @_async
+    def fetch_updates(self, apps):
+        available = {}
+        failed = False
+        for app in apps:
+            try:
+                manager = UpdateManagerChecker.check_url_for_app(app)
+                if manager and manager.is_update_available():
+                    available[app.file_path] = manager
+            except Exception:
+                logging.exception('Could not check for updates to %s', app.name)
+                failed = True
+
+        self.complete_updates_fetch(available, failed)
+
+    @idle
+    def complete_updates_fetch(self, available, failed):
+        self.checking = False
+        self.available.clear()
+        for row in self.installed_apps_list_rows:
+            path = row._app.file_path
+            if path in available and path not in self.invalidated:
+                self.available[path] = available[path]
+            self.update_row(row)
+
+        self.update_buttons()
+        if failed:
+            self.updates_btn.set_tooltip_text(self.CHECK_FAILED_LABEL)
+        if not self.queue.busy and not self.available:
+            self.updates_btn.set_label(self.CHECK_FAILED_LABEL if failed else self.NO_UPDATES_FOUND_LABEL)
 
     def trigger_filter_list(self, widget):
         if not self.installed_apps_list:
@@ -264,7 +266,8 @@ class InstalledAppsList(Gtk.ScrolledWindow):
         pref.present()
 
     def on_update_all_btn_clicked(self, *args):
-        self.emit('update-all', None)
+        if self.queue.busy or (self.available and not self.checking):
+            self.emit('update-all', list(self.available.values()))
 
     def on_open_welcome_screen(self, widget):
         tutorial = WelcomeScreen()

@@ -1,19 +1,12 @@
 import logging
 import os
 import ftputil
-from ftputil.file import FTPFile
-from ftputil import FTPHost
 import fnmatch
-import shutil
-from typing import Optional
-from urllib.parse import urlsplit
-from ..lib.utils import get_random_string, get_file_hash
+from ..lib.utils import get_file_hash
 from ..lib import json_config
 from ..lib.ini_config import Config
 
-from .Models import DownloadInterruptedException
 from .UpdateManager import UpdateManager
-from .StaticFileUpdater import StaticFileUpdater
 from ..components.AdwEntryRowDefault import AdwEntryRowDefault
 
 
@@ -21,18 +14,15 @@ from ..components.AdwEntryRowDefault import AdwEntryRowDefault
 # https://download.kde.org/stable/digikam/
 
 class FTPUpdater(UpdateManager):
-    staticfile_manager: Optional[StaticFileUpdater]
     label = 'FTP'
     name = 'FTPUpdater'
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.staticfile_manager = None
         self.embedded = False
 
         self.url_row = None
         self.filename_row = None
-        self.current_download: FTPHost | None = None
 
     def migrate_v2(self):
         app_config = json_config.read_config_for_app(self.el)
@@ -49,6 +39,7 @@ class FTPUpdater(UpdateManager):
             Config.set_app_update_config(self.el, self, config)
 
     def download(self, status_update_cb) -> tuple[str, str]:
+        self._check_cancelled()
         conf = self.get_config()
 
         if not conf:
@@ -58,61 +49,16 @@ class FTPUpdater(UpdateManager):
         if not target_asset:
             raise Exception('Missing target asset for FTPUpdater')
 
-        random_name = get_random_string()
-
-        if not os.path.exists(self.download_folder):
-            os.makedirs(self.download_folder)
-
-        fname = f'{self.download_folder}/{random_name}.appimage'
-
         server = conf['url'].replace('ftp://', '')
-
-        self.current_download = ftputil.FTPHost(server, 'anonymous', '')
-        chunk_size = 8192
-        downloaded = 0
-        oldperc = 0
-
-        try:
-            remote = self.current_download.open(target_asset['item_path'], 'rb')
-            with open(fname, 'wb') as local:
-                while True:
-                    chunk = remote.read(chunk_size)
-
-                    if not chunk:
-                        break
-
-                    local.write(chunk)
-                    downloaded += len(chunk)
-                    
-                    # Calculate and display percentage
-                    percent = (downloaded / target_asset['size'])
-                    roundedperc = round(percent * 100)
-                    if roundedperc != oldperc:
-                        status_update_cb(percent)
-                        oldperc = roundedperc
-
-        except Exception as e:
-            raise DownloadInterruptedException
-
-        if self.current_download:
-            self.current_download.close()
-            self.current_download = None
+        status_update_cb(0.0)
+        self._check_cancelled()
+        with ftputil.FTPHost(server, 'anonymous', '', timeout=self.REQUEST_TIMEOUT[1]) as ftp_host:
+            with ftp_host.open(target_asset['item_path'], 'rb') as remote:
+                chunks = iter(lambda: remote.read(self.CHUNK_SIZE), b'')
+                fname = self._save_download(chunks, target_asset['size'], status_update_cb)
 
         file_hash = get_file_hash(None, 'md5', file_path=fname)
         return fname, file_hash
-
-    def cancel_download(self):
-        if self.current_download:
-            try:
-                self.current_download.close()
-            except Exception as e:
-                pass
-            finally:
-                self.current_download = None
-
-    def cleanup(self):
-        if os.path.exists(self.download_folder):
-            shutil.rmtree(self.download_folder)
 
     def fetch_target_asset(self):
         conf = self.get_config()
@@ -120,7 +66,7 @@ class FTPUpdater(UpdateManager):
         matching_file = None
 
         server = conf['url'].replace('ftp://', '')
-        with ftputil.FTPHost(server, 'anonymous', '') as ftp_host:
+        with ftputil.FTPHost(server, 'anonymous', '', timeout=self.REQUEST_TIMEOUT[1]) as ftp_host:
             # Parse the pattern to separate directory path from filename pattern
             parts = pattern.split('/')
             base_path = '/'

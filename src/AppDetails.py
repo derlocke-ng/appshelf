@@ -1,15 +1,14 @@
-import time
 import logging
-import base64
+import hashlib
 import os
 import traceback
 import platform
 import shlex
-from typing import Optional, Callable
+from typing import Optional
 from gi.repository import Gtk, GObject, Adw, Gdk, Gio, Pango, GLib
 
 from .lib.ini_config import Config
-from .lib.terminal import sandbox_sh
+from .UpdateQueue import UpdateQueue
 from .models.Models import InternalError
 from .models.UpdateManager import UpdateManager
 from .models.UpdateManagerChecker import UpdateManagerChecker
@@ -17,7 +16,7 @@ from .models.AppListElement import InstalledStatus
 from .providers.AppImageProvider import AppImageListElement, AppImageUpdateLogic
 from .providers.providers_list import appimage_provider
 from .lib.async_utils import _async, idle, debounce
-from .lib.utils import url_is_valid, get_file_hash, get_application_window, show_message_dialog, gnu_naturalsize, check_internet
+from .lib.utils import url_is_valid, get_application_window, show_message_dialog, gnu_naturalsize
 from .components.CustomComponents import CenteringBox, LabelStart
 from .components.AppDetailsConflictModal import AppDetailsConflictModal
 from .components.AdwEntryRowDefault import AdwEntryRowDefault
@@ -27,8 +26,8 @@ class AppDetails(Gtk.ScrolledWindow):
     """The presentation screen for an application"""
     __gsignals__ = {
         "uninstalled-app": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
-        "update-started": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
-        "update-ended": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
+        "installation-ended": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
+        "source-changed": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
     }
 
     UPDATE_BTN_LABEL = _('Update')
@@ -43,8 +42,11 @@ class AppDetails(Gtk.ScrolledWindow):
     UPDATE_INFO_NOT_EMBEDDED = _('Manage update details for this application')
 
 
-    def __init__(self):
+    def __init__(self, queue: UpdateQueue):
         super().__init__()
+        self.queue = queue
+        self.queue.connect('changed', self.on_job_changed)
+        self.installing = None
         self.ACTION_ROW_ICON_SIZE = 34
         self.EXTRA_DATA_SPACING = 20
         self.minimal_ui = False
@@ -146,15 +148,22 @@ class AppDetails(Gtk.ScrolledWindow):
 
     def set_app_list_element(self, el: AppImageListElement):
         self.app_list_element = el
+        self.update_manager = None
+        self.update_url_group = None
         self.provider = appimage_provider
         self.update_action_button.set_visible(False)
 
         self.before_load()
-        self.load()
+        self.load(self.app_list_element)
 
-    def set_from_local_file(self, file: Gio.File):
+    def set_from_local_file(self, file: Gio.File, downloaded=False):
         if appimage_provider.can_install_file(file):
             list_element = appimage_provider.create_list_element_from_file(file)
+            if downloaded and list_element.installed_status == InstalledStatus.NOT_INSTALLED:
+                # The optional appimage-extract fallback executes the file.
+                # Require explicit trust before attempting metadata extraction.
+                list_element.trusted = False
+                list_element.name = _('Downloaded AppImage')
             self.set_app_list_element(list_element)
             return True
 
@@ -162,8 +171,11 @@ class AppDetails(Gtk.ScrolledWindow):
         return False
 
     @idle
-    def complete_load(self, icon: Gtk.Image, generation: str, load_completed_callback: Optional[Callable] = None):
-        self.show_row_spinner(True)
+    def complete_load(self, el, generation, hashes):
+        if el is not self.app_list_element:
+            return
+
+        icon = self.provider.get_icon(el) if el.trusted else Gtk.Image(icon_name='application-x-executable-symbolic')
 
         if self.icon_slot:
             self.details_row.remove(self.icon_slot)
@@ -211,7 +223,7 @@ class AppDetails(Gtk.ScrolledWindow):
 
         # Hashes
         if self.app_list_element.installed_status is not InstalledStatus.INSTALLED:
-            gtk_list.append(self.create_app_hash_row())
+            gtk_list.append(self.create_app_hash_row(hashes))
         
         self.update_installation_status()
 
@@ -268,36 +280,37 @@ class AppDetails(Gtk.ScrolledWindow):
 
             edit_env_vars_widget = self.create_edit_env_vars_row()
             self.extra_data.append(edit_env_vars_widget)
-            self.update_action_button.set_visible(False)
+            self.set_update_information()
 
         self.show_row_spinner(False)
 
-        if load_completed_callback:
-            load_completed_callback()
-
     @_async
-    def load(self, load_completed_callback: Optional[Callable] = None):
-        if self.command_line_arguments_row:
-            self.command_line_arguments_row.remove_css_class('error')
-
-        icon = Gtk.Image(icon_name='application-x-executable-symbolic')
-        generation = self.provider.get_appimage_type(self.app_list_element)
-
+    def load(self, el):
         try:
-            if self.app_list_element.trusted:
-                icon = self.provider.get_icon(self.app_list_element)
-                self.provider.refresh_arch(self.app_list_element)
+            generation = self.provider.get_appimage_type(el)
+            hashes = {}
+            if el.trusted:
+                self.provider.refresh_arch(el)
+                if el.installed_status is not InstalledStatus.INSTALLED:
+                    self.provider.refresh_data(el)
 
-                if self.app_list_element.installed_status is not InstalledStatus.INSTALLED:
-                    self.provider.refresh_data(self.app_list_element)
+            if el.installed_status is not InstalledStatus.INSTALLED:
+                # Read large AppImages once, off the GTK thread.
+                digests = {name: hashlib.new(name) for name in ('md5', 'sha1', 'sha256')}
+                with open(el.file_path, 'rb') as file:
+                    for chunk in iter(lambda: file.read(1024 * 1024), b''):
+                        for digest in digests.values():
+                            digest.update(chunk)
+                hashes = {name: digest.hexdigest() for name, digest in digests.items()}
 
-            self.complete_load(
-                icon,
-                generation,
-                load_completed_callback=load_completed_callback
-            )
-        except Exception as e:
-            self.handle_exception(e)
+            self.complete_load(el, generation, hashes)
+        except Exception as error:
+            self.load_failed(el, error)
+
+    @idle
+    def load_failed(self, el, error):
+        if el is self.app_list_element:
+            self.handle_exception(error)
             self.emit('uninstalled-app', self)
 
     def before_load(self):
@@ -333,29 +346,26 @@ class AppDetails(Gtk.ScrolledWindow):
     def install_file(self, el: AppImageListElement):
         try:
             self.provider.install_file(el)
-            self.update_installation_status()
+            self.on_installation_ended(el, None)
+        except Exception as error:
+            self.on_installation_ended(el, error)
 
-            self.complete_load(
-                self.provider.get_icon(self.app_list_element),
-                self.provider.get_appimage_type(self.app_list_element),
-            )
-        except Exception as e:
-            self.handle_exception(e)
-            self.emit('uninstalled-app', self)
-            
+    @idle
+    def on_installation_ended(self, el, error):
+        self.installing = None
+        if el is self.app_list_element:
+            if error:
+                self.load_failed(el, error)
+            else:
+                self.set_app_list_element(el)
+        self.emit('installation-ended', el)
+
     def handle_exception(self, e: Exception):
-        if type(e) is InternalError:
-                show_message_dialog(
-                    e.message,
-                    markup=True
-                )
+        if isinstance(e, InternalError):
+            show_message_dialog(e.message, markup=True)
         else:
-            traceback.print_exc()
-            show_message_dialog(
-                '',
-                header=_('Unkown Error'),
-                markup=False
-            )
+            logging.error('AppImage operation failed', exc_info=e)
+            show_message_dialog(_('Could not process this AppImage. Check the log for details.'))
 
     def on_conflict_modal_close(self, widget, data: str):
         if data == 'cancel':
@@ -387,14 +397,25 @@ class AppDetails(Gtk.ScrolledWindow):
                         None
                     )
 
+                    if old_version and self.queue.active_job(old_version.file_path):
+                        self.app_list_element.set_installed_status(InstalledStatus.NOT_INSTALLED)
+                        self.app_list_element.update_logic = None
+                        self.update_installation_status()
+                        self.show_update_error_dialog(_('An update is already in progress for this app.'))
+                        return
                     self.app_list_element.updating_from = old_version
-                    self.provider.uninstall(old_version)
 
+                self.installing = self.app_list_element
                 self.install_file(self.app_list_element)
 
         self.update_installation_status()
 
     def on_secondary_action_button_clicked(self, button: Gtk.Button):
+        job = self.queue.active_job(self.app_list_element.file_path)
+        if job:
+            self.queue.cancel(job)
+            return
+
         if self.app_list_element.installed_status in [InstalledStatus.INSTALLED, InstalledStatus.NOT_INSTALLED]:
             is_terminal = self.app_list_element.desktop_entry and self.app_list_element.desktop_entry.getTerminal()
             if self.app_list_element.trusted and (not is_terminal):
@@ -411,14 +432,10 @@ class AppDetails(Gtk.ScrolledWindow):
                         traceback.print_exc()
                         self.handle_exception(e)
 
-                    self.post_launch_animation(restore_as=pre_launch_label)
+                    GLib.timeout_add_seconds(3, self.restore_launch_button, self.app_list_element, pre_launch_label)
 
                 except Exception as e:
                     logging.error(str(e))
-        elif self.app_list_element.installed_status in [InstalledStatus.UPDATING, InstalledStatus.PREPARING_UPDATE]:
-            if self.update_manager:
-                self.update_manager.cancel_download()
-                self.update_installation_status()
 
     def on_remove_app_clicked(self, dialog, response: str):
         if response == 'remove':
@@ -428,74 +445,29 @@ class AppDetails(Gtk.ScrolledWindow):
             self.provider.uninstall(self.app_list_element)
             self.emit('uninstalled-app', self)
 
-    @_async
-    def post_launch_animation(self, restore_as):
-        GLib.idle_add(lambda: self.secondary_action_button.set_sensitive(False))
-        time.sleep(3)
+    def update_action_button_clicked(self, button):
+        if self.update_manager and button.get_sensitive() and button.get_visible():
+            self.queue.enqueue([self.update_manager])
 
-        GLib.idle_add(lambda: self.secondary_action_button.set_label(restore_as))
-        GLib.idle_add(lambda: self.secondary_action_button.set_sensitive(True))
-
-    @_async
-    def update_action_button_clicked(self, w):
-        is_running = self.provider.is_app_running(self.app_list_element)
-
-        if is_running:
-            self.show_update_error_dialog(
-                _('{app_name} is running, please close it before proceeding with the update'.format(
-                    app_name=self.app_list_element.name))
-            )
-
+    def on_job_changed(self, queue, job):
+        el = self.app_list_element
+        if not el or el.file_path != job.app.file_path:
             return
 
-        self.app_list_element.set_installed_status(InstalledStatus.PREPARING_UPDATE)
-        self.update_installation_status()
+        if job.active:
+            self.show_update_job(job)
+        else:
+            self.set_app_list_element(job.result or el)
 
-        if not self.update_manager:
-            return
-
-        update_success = False
-
-        try:
-            self.emit('update-started', None)
-            update_result = appimage_provider.update_from_url(self.update_manager, self.app_list_element, 
-                status_cb=self.update_percentage_callback)
-
-            if update_result == None:
-                update_success = False
-            else:
-                update_success = True
-                self.app_list_element = update_result
-
-        except Exception as e:
-            logging.error('Update error', exc_info=e)
-            self.show_update_error_dialog(str(e))
-        finally:
-            self.emit('update-ended', None)
-
-        GLib.idle_add(lambda: self.update_action_button.set_label(_('Update')))
-        GLib.idle_add(lambda: self.update_action_button.set_sensitive(True))
-        self.app_list_element.set_installed_status(InstalledStatus.INSTALLED)
-        self.update_manager.cleanup()
-
-        if update_success:
-            self.update_manager = None
-
-            icon = self.provider.get_icon(self.app_list_element)
-            self.provider.refresh_data(self.app_list_element)
-
-            generation = self.provider.get_appimage_type(self.app_list_element)
-            self.complete_load(icon, generation)
-            self.update_installation_status()
-
-
-    @idle
-    def update_percentage_callback(self, perc: float):
-        if self.app_list_element.installed_status == InstalledStatus.PREPARING_UPDATE:
-            self.app_list_element.set_installed_status(InstalledStatus.UPDATING)
-            self.update_installation_status()
-        
-        self.update_action_button.set_label(str(round(perc * 100)) + ' %')
+    def show_update_job(self, job):
+        if self.extra_data:
+            self.extra_data.set_sensitive(False)
+        self.primary_action_button.set_sensitive(False)
+        self.secondary_action_button.set_label(self.CANCEL_UPDATE)
+        self.secondary_action_button.set_sensitive(job.cancellable)
+        self.update_action_button.set_visible(True)
+        self.update_action_button.set_label(job.label)
+        self.update_action_button.set_sensitive(False)
 
     @idle
     def show_update_error_dialog(self, msg: str):
@@ -531,10 +503,10 @@ class AppDetails(Gtk.ScrolledWindow):
         self.secondary_action_button.set_sensitive(s)
         self.update_action_button.set_sensitive(s)
 
-    @idle
-    def restore_launch_button(self, restore_as):
-        self.secondary_action_button.set_label(restore_as)
-        self.secondary_action_button.set_sensitive(True)
+    def restore_launch_button(self, el, restore_as):
+        if el is self.app_list_element and not self.queue.active_job(el.file_path):
+            self.secondary_action_button.set_label(restore_as)
+            self.secondary_action_button.set_sensitive(True)
 
     def update_status_callback(self, status: bool):
         if not status:
@@ -617,12 +589,12 @@ class AppDetails(Gtk.ScrolledWindow):
         widget.set_revealed(False)
 
         self.before_load()
-        self.load()
+        self.load(self.app_list_element)
 
     @debounce(0.5)
     @idle
-    def on_web_browser_input_apply(self, widget):
-        app_conf = self.get_config_for_app()
+    def on_web_browser_input_apply(self, widget, el):
+        app_conf = el.get_config()
 
         text = widget.get_text().strip()
 
@@ -637,51 +609,50 @@ class AppDetails(Gtk.ScrolledWindow):
             widget.remove_css_class('error')
 
         app_conf['website'] = text
-        Config.set_app_config(self.app_list_element, app_conf)
+        Config.set_app_config(el, app_conf)
 
-    @idle
-    def set_app_as_updatable(self):
-        self.primary_action_buttons_row.set_orientation(Gtk.Orientation.HORIZONTAL)
+    def check_updates(self):
         self.update_action_button.set_visible(True)
         self.update_action_button.set_label(self.UPDATE_FETCHING)
         self.update_action_button.set_sensitive(False)
+        self.check_id = object()
+        self._check_updates(self.update_manager, self.check_id)
 
     @_async
-    def check_updates(self):
-        if not check_internet():
-            return
-
-        manager = self.update_manager
-
-        if not manager:
-            GLib.idle_add(lambda: self.update_url_save_btn.set_visible(True))
-            return
-
-        self.set_app_as_updatable()
-
-        is_updatable = False
-
+    def _check_updates(self, manager, check_id):
         try:
-            is_updatable = manager.is_update_available()
-        except Exception as e:
-            logging.error('Update error', exc_info=e)
-            self.show_update_error_dialog(str(e))
-
-        self.app_list_element.is_updatable_from_url = is_updatable
-
-        if is_updatable:
-            logging.debug(f'{self.app_list_element.name} is_updatable')
-            GLib.idle_add(lambda: self.update_action_button.set_label(self.UPDATE_BTN_LABEL))
-        elif is_updatable is None:
-            GLib.idle_add(lambda: self.update_action_button.set_label(self.UPDATE_NO_MATCH_BTN_LABEL))
-        else:
-            GLib.idle_add(lambda: self.update_action_button.set_label(self.UPDATE_NOT_AVAIL_BTN_LABEL))
-
-        GLib.idle_add(lambda: self.update_action_button.set_sensitive(True))
-        GLib.idle_add(lambda: self.update_action_button.set_sensitive(is_updatable))
+            self._checked(manager, check_id, manager.is_update_available(), None)
+        except Exception as error:
+            logging.exception('Update check failed for %s', manager.el.name)
+            self._checked(manager, check_id, False, error)
 
     @idle
+    def _checked(self, manager, check_id, available, error):
+        # The details page may have been reused while the request was in flight.
+        if check_id is not self.check_id or manager is not self.update_manager or self.queue.active_job(manager.el.file_path):
+            return
+
+        manager.el.is_updatable_from_url = available
+        if error:
+            self.show_update_error_dialog(str(error))
+            label = _('Update check failed')
+        elif available:
+            label = self.UPDATE_BTN_LABEL
+        elif available is None:
+            label = self.UPDATE_NO_MATCH_BTN_LABEL
+        else:
+            label = self.UPDATE_NOT_AVAIL_BTN_LABEL
+
+        self.update_action_button.set_label(label)
+        self.update_action_button.set_sensitive(bool(available))
+
     def set_update_information(self, manager: Optional[UpdateManager]=None):
+        job = self.queue.active_job(self.app_list_element.file_path)
+        if job:
+            self.show_update_job(job)
+            return
+
+        self.update_action_button.set_visible(False)
         if manager:
             self.update_manager = manager
         else:
@@ -697,8 +668,9 @@ class AppDetails(Gtk.ScrolledWindow):
             if selected_model:
                 self.update_manager = selected_model(el=self.app_list_element, embedded=False)
             else:
-                if self.app_list_element:
+                if Config.get_app_update_config(self.app_list_element).get('manager'):
                     Config.delete_app_update_config(self.app_list_element)
+                    self.emit('source-changed', self.app_list_element.file_path)
 
                 self.update_manager = UpdateManagerChecker.check_url_for_app(el=self.app_list_element)
 
@@ -743,8 +715,9 @@ class AppDetails(Gtk.ScrolledWindow):
         self.update_url_save_btn.add_css_class('error')
         self.update_url_save_btn.set_label(self.UPDATE_BTN_ERROR)
 
-    @idle
-    def on_app_update_url_reset(self):
+    def on_app_update_url_reset(self, button):
+        if button is not self.update_url_save_btn:
+            return
         self.update_url_save_btn.set_sensitive(True)
         self.update_url_save_btn.remove_css_class('error')
         self.update_url_save_btn.remove_css_class('success')
@@ -754,58 +727,25 @@ class AppDetails(Gtk.ScrolledWindow):
             label=_(self.BTN_SAVE),
         ))
 
-    @_async
     def on_app_update_url_apply(self, button):
-        app_conf = self.get_config_for_app()
-        def_sleep = 2
-
-        self.on_app_update_url_reset()
-
-        if not self.update_manager:
-            if self.app_list_element:
-                Config.delete_app_update_config(self.app_list_element)
-
-            self.on_app_update_url_success()
+        manager = self.update_manager
+        if not manager:
             return
 
-        # text = self.update_manager.get_url_from_form()
-        # text = text.strip()
-
-        # if not text:
-        #     self.on_app_update_url_error()
-
-        #     time.sleep(def_sleep)
-        #     self.on_app_update_url_reset()
-        #     return
-
-        # if not self.update_manager.can_handle_link(url=text):
-        #     self.on_app_update_url_error()
-            
-        #     time.sleep(def_sleep)
-        #     self.on_app_update_url_reset()
-        #     return
-
-        # self.update_manager.set_url(text)
         try:
-            form_config = self.update_manager.get_config_from_form()
-            self.update_manager.validate_config(form_config)
-        except Exception as e:
-            logging.error(traceback.format_exc())
-            self.show_update_error_dialog(str(e))
-
-            time.sleep(def_sleep)
-            self.on_app_update_url_reset()
+            form_config = manager.get_config_from_form()
+            manager.validate_config(form_config)
+        except Exception as error:
+            self.show_update_error_dialog(str(error))
             return
 
-        if not self.update_manager.embedded:
-            Config.set_app_update_config(self.app_list_element, self.update_manager, form_config)
+        if not manager.embedded:
+            Config.set_app_update_config(manager.el, manager, form_config)
+            self.emit('source-changed', manager.el.file_path)
 
         self.on_app_update_url_success()
-
         self.check_updates()
-
-        time.sleep(def_sleep)
-        self.on_app_update_url_reset()
+        GLib.timeout_add_seconds(2, self.on_app_update_url_reset, button)
 
     def on_env_var_value_changed(self, widget, key_widget, value_widget):
         key = key_widget.get_text()
@@ -849,15 +789,15 @@ class AppDetails(Gtk.ScrolledWindow):
 
     @debounce(0.5)
     @idle
-    def on_cmd_arguments_changed(self, widget):
+    def on_cmd_arguments_changed(self, widget, el):
         text = widget.get_text().strip()
         text = text.replace('\n', '')
         widget.remove_css_class('error')
 
-        self.app_list_element.exec_arguments = text
+        el.exec_arguments = text
 
         try:
-            self.provider.update_desktop_file(self.app_list_element)
+            self.provider.update_desktop_file(el)
         except:
             widget.add_css_class('error')
 
@@ -877,19 +817,19 @@ class AppDetails(Gtk.ScrolledWindow):
         launcher = Gtk.UriLauncher.new(url)
         launcher.launch()
 
-    @_async
     def on_refresh_metadata_btn_clicked(self, widget):
         self.show_row_spinner(True)
-        GLib.idle_add(lambda: widget.set_sensitive(False))
+        widget.set_sensitive(False)
+        self._refresh_metadata(self.app_list_element)
 
-        self.provider.reload_metadata(self.app_list_element)
-
-        icon = self.provider.get_icon(self.app_list_element)
-        self.provider.refresh_data(self.app_list_element)
-
-        generation = self.provider.get_appimage_type(self.app_list_element)
-
-        self.complete_load(icon, generation)
+    @_async
+    def _refresh_metadata(self, el):
+        try:
+            self.provider.reload_metadata(el)
+            self.provider.refresh_data(el)
+            self.load(el)
+        except Exception as error:
+            self.load_failed(el, error)
 
     def on_open_folder_clicked(self, widget):
         path = Gio.File.new_for_path(os.path.dirname(self.app_list_element.file_path))
@@ -942,7 +882,7 @@ class AppDetails(Gtk.ScrolledWindow):
         
         row_btn.connect('clicked', self.on_web_browser_open_btn_clicked)
 
-        row.connect('changed', self.on_web_browser_input_apply)
+        row.connect('changed', self.on_web_browser_input_apply, self.app_list_element)
         row.add_prefix(row_img)
         row.add_suffix(row_btn)
 
@@ -1010,7 +950,6 @@ class AppDetails(Gtk.ScrolledWindow):
         self.update_url_form_rows = []
 
         group.add(self.update_url_source)
-        self.set_update_information()
 
         return group
 
@@ -1035,18 +974,14 @@ class AppDetails(Gtk.ScrolledWindow):
         )
 
         row_img = Gtk.Image(icon_name='gearlever-cmd-args', pixel_size=self.ACTION_ROW_ICON_SIZE)
-        row.connect('changed', self.on_cmd_arguments_changed)
+        row.connect('changed', self.on_cmd_arguments_changed, self.app_list_element)
         row.add_prefix(row_img)
 
         return row
 
-    def create_app_hash_row(self) -> Adw.ActionRow:
-        md5_hash = get_file_hash(Gio.File.new_for_path(self.app_list_element.file_path))
-        sha1_hash = get_file_hash(Gio.File.new_for_path(self.app_list_element.file_path), 'sha1')
-        sha256_hash = get_file_hash(Gio.File.new_for_path(self.app_list_element.file_path), 'sha256')
-
+    def create_app_hash_row(self, hashes) -> Adw.ActionRow:
         row = Adw.ActionRow(
-            subtitle=f'md5: {md5_hash}\nsha1: {sha1_hash}\nsha256: {sha256_hash}', 
+            subtitle='\n'.join(f'{name}: {value}' for name, value in hashes.items()),
             title=_('Hash'),
             selectable=True
         )

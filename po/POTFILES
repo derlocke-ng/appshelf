@@ -4,6 +4,9 @@ src/main.py
 src/AppDetails.py
 src/GearleverWindow.py
 src/InstalledAppsList.py
+src/MultiUpdate.py
+src/UpdateQueue.py
+src/UrlImport.py
 src/preferences.py
 src/WelcomeScreen.py
 src/gtk/main-menu.ui
@@ -25,5 +28,7 @@ src/gtk/tutorial/last.ui
 src/models/AppListElement.py
 src/models/AppsListSection.py
 src/models/Models.py
+src/models/StaticFileUpdater.py
+src/models/UpdateManager.py
 
 src/providers/AppImageProvider.py

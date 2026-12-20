@@ -1,0 +1,51 @@
+#!/bin/sh
+# Requires the Gear Lever Flatpak and squashfs-tools. The installed application
+# supplies the runtime and dependencies only. Test the Python/UI files here.
+set -eu
+cd "$(dirname "$0")/.."
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+
+mkdir "$stage/AppDir" "$stage/releases" "$stage/tests"
+cp -R src data/*.gschema.xml "$stage"
+# The legacy test_cli.py runs --remove-all against the installed application.
+# Only stage the isolated suites.
+cp tests/test_ui_updates.py tests/test_download.py tests/test_url_import.py \
+    tests/test_update_queue.py tests/test_update_commands.py "$stage/tests"
+cp src/assets/App-image-logo.png "$stage/AppDir/fixture.png"
+
+# Inert type 2 fixtures with real SquashFS metadata. Different lengths let
+# the static URL manager detect the update from a normal HTTP HEAD request.
+demo=src/assets/demo.AppImage
+head -c "$(sh build-aux/get_appimage_offset.sh "$demo")" "$demo" > "$stage/runtime"
+for app in Alpha Beta; do
+    for version in 1.0 2.0.0; do
+        cat > "$stage/AppDir/fixture.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$app
+Exec=true
+Icon=fixture
+X-AppImage-Version=$version
+EOF
+        mksquashfs "$stage/AppDir" "$stage/root.squashfs" -noappend -quiet -no-progress \
+            -no-fragments -noD -noI -nopad -no-xattrs
+        cat "$stage/runtime" "$stage/root.squashfs" > "$stage/releases/$app-$version.AppImage"
+    done
+done
+
+# No access to the user's apps, display, session bus or external network.
+# Broadway gives GTK a private display without requiring an X server.
+flatpak run --sandbox --unshare=network --command=sh --filesystem="$stage:ro" \
+    --cwd="$stage" it.mijorus.gearlever -ec '
+    HOME=$(mktemp -d)
+    export HOME GEARLEVER_TEST_HOME="$HOME" GSETTINGS_SCHEMA_DIR="$HOME"
+    export XDG_RUNTIME_DIR="$HOME" XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+    export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
+    export GSETTINGS_BACKEND=memory GDK_BACKEND=broadway BROADWAY_DISPLAY=:17 GTK_A11Y=none LC_ALL=C.UTF-8
+    mkdir -p "$XDG_CONFIG_HOME"
+    glib-compile-resources --sourcedir=src --target="$HOME/gearlever.gresource" src/gearlever.gresource.xml
+    glib-compile-schemas --targetdir="$HOME" .
+    gtk4-broadwayd --unixsocket="$HOME/ui.socket" :17 &
+    dbus-run-session -- python3 -B -m unittest discover -s tests -v "$@"
+' sh "$@"

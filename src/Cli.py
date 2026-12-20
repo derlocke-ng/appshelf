@@ -8,9 +8,9 @@ from .lib.constants import APP_ID
 from gi.repository import Gio # noqa
 from .BackgroudUpdatesFetcher import BackgroudUpdatesFetcher
 from .lib.constants import FETCH_UPDATES_ARG
-from .lib.utils import make_option, check_internet
+from .lib.utils import make_option
 from .providers.providers_list import appimage_provider
-from .providers.AppImageProvider import AppImageUpdateLogic, AppImageListElement
+from .providers.AppImageProvider import AppImageUpdateLogic
 from .lib.ini_config import Config
 from .models.UpdateManagerChecker import UpdateManagerChecker
 from .models.UpdateManager import UpdateManager
@@ -77,57 +77,54 @@ class Cli():
         update_all = ('--all' in argv)
         force = ('--force' in argv)
 
-        updates: list[AppImageListElement] = []
-
-        if not check_internet():
-            print('Internet connection not available')
-            sys.exit(1)
-
         if update_all:
-            Cli.list_updates([])
-            
-            if not assume_yes:
+            updates, failed = Cli._available_updates()
+            Cli._print_updates(updates, failed)
+            if updates and not assume_yes:
                 ans = Cli.ask('\nDo you really want to update all AppImages? (y/N)', ['y', 'Y', 'n', 'N'])
                 if ans.lower() != 'y':
                     sys.exit(0)
-
-            assume_yes = True
-            installed = appimage_provider.list_installed()
-            
-            for el in installed:
-                manager = UpdateManagerChecker.check_url_for_app(el)
-
-                if manager and manager.is_update_available():
-                    updates.append(el)
         else:
             g_file = Cli._get_file_from_args(argv)
             el = Cli._get_list_element_from_gfile(g_file)
-            updates = [el]
-
-        if not updates:
-            sys.exit(0)
-
-        for el in updates:
-            if appimage_provider.is_app_running(el) and (not force):
-                print(f'{el.file_path} was skipped because the application is running; use --force to skip this check.')
-                continue
-
-            manager = UpdateManagerChecker.check_url_for_app(el)
-
+            try:
+                manager = UpdateManagerChecker.check_url_for_app(el)
+            except Exception as error:
+                print(f'Could not check {el.file_path}: {error}', file=sys.stderr)
+                sys.exit(1)
             if not manager:
-                print('No update method was found for this AppImage')
-                sys.exit(0)
+                print('No update method was found for this AppImage', file=sys.stderr)
+                sys.exit(1)
+            updates = [manager]
+            failed = False
 
-            if not assume_yes:
-                ans = Cli.ask('Do you really want to update this AppImage? (y/N)', ['y', 'Y', 'n', 'N'])
-                if ans.lower() != 'y':
-                    sys.exit(0)
+        for manager in updates:
+            el = manager.el
+            try:
+                if not force and appimage_provider.is_app_running(el):
+                    print(f'{el.file_path} was skipped because the application is running. Use --force to override.')
+                    continue
 
-            print(f'Downloading update from: {manager.name}')
-            appimage_provider.update_from_url(manager, el, 
-                lambda s: print("\rStatus: " + str(round(s * 100)) + "%", end=""))
+                if not update_all and not assume_yes:
+                    ans = Cli.ask('Do you really want to update this AppImage? (y/N)', ['y', 'Y', 'n', 'N'])
+                    if ans.lower() != 'y':
+                        sys.exit(0)
 
-            print(f'\n{el.file_path} updated successfully')
+                print(f'Downloading update from: {manager.name}')
+                result = appimage_provider.update_from_url(
+                    manager, el, lambda s: print(f'\rStatus: {s:.0%}', end='', flush=True)
+                )
+                if result is None:
+                    print(f'\nUpdate cancelled for {el.file_path}', file=sys.stderr)
+                    failed = True
+                else:
+                    print(f'\n{el.file_path} updated successfully')
+            except Exception as error:
+                failed = True
+                print(f'\nCould not update {el.file_path}: {getattr(error, "message", str(error))}', file=sys.stderr)
+
+        if failed:
+            sys.exit(1)
 
     @staticmethod
     def remove(argv):
@@ -341,55 +338,41 @@ class Cli():
             ['--json', 'Prints a versioned, machine-readable JSON document'],
         ])
 
-        installed = appimage_provider.list_installed()
-        table = []
-        updates = []
-        json_output = '--json' in argv
-
-        if not check_internet():
-            print('Internet connection not available',
-                  file=sys.stderr if json_output else sys.stdout)
-            sys.exit(1)
-
-        for el in installed:
-            manager = UpdateManagerChecker.check_url_for_app(el)
-            if not manager:
-                continue
-
-            try:
-                if json_output:
-                    with redirect_stdout(sys.stderr):
-                        update_available = manager.is_update_available()
-                else:
-                    update_available = manager.is_update_available()
-
-                if update_available:
-                    if json_output:
-                        updates.append(Cli._make_app_json(el, manager))
-                        continue
-
-                    s = f'[Update available, {manager.name}]'
-                    if manager.embedded:
-                        s = f'[Update available, {manager.name}|embedded]'
-                    row = [el.name, s, el.file_path]
-                    # if '-v' in argv:
-                    #     row.append(json.dumps(dict(manager.get_config())))
-
-                    table.append(row)
-            except Exception as e:
-                logging.error(traceback.format_exc())
-
-        if json_output:
+        if '--json' in argv:
+            with redirect_stdout(sys.stderr):
+                updates, _ = Cli._available_updates()
+                rows = [Cli._make_app_json(manager.el, manager) for manager in updates]
             print(json.dumps({
                 'schema_version': 1,
-                'updates': updates,
+                'updates': rows,
             }, ensure_ascii=False))
-            return
+        else:
+            Cli._print_updates(*Cli._available_updates())
 
-        if not table:
+    @staticmethod
+    def _available_updates() -> tuple[list[UpdateManager], bool]:
+        updates = []
+        failed = False
+        for el in appimage_provider.list_installed():
+            try:
+                manager = UpdateManagerChecker.check_url_for_app(el)
+                if manager and manager.is_update_available():
+                    updates.append(manager)
+            except Exception as error:
+                failed = True
+                print(f'Could not check {el.file_path}: {error}', file=sys.stderr)
+        return updates, failed
+
+    @staticmethod
+    def _print_updates(updates, failed):
+        if not updates and not failed:
             print('No updates available')
             return
 
+        table = []
+        for manager in updates:
+            source = manager.name + ('|embedded' if manager.embedded else '')
+            table.append([manager.el.name, f'[Update available, {source}]', manager.el.file_path])
         Cli._print_table(table)
 
     @staticmethod

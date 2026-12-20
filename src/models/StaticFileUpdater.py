@@ -1,173 +1,101 @@
 import logging
-import requests
-import shutil
 import os
-import posixpath
-from  urllib.parse import urlparse
 import re
-from gi.repository import Adw, Gio
-from typing import Optional, Literal
+from urllib.parse import urljoin, urlsplit
 
-from ..lib.utils import get_random_string, url_is_valid, get_file_hash
+import requests
+from gi.repository import Gio
+
+from ..lib.utils import get_file_hash
 from ..lib import json_config
 from ..lib.ini_config import Config
-from ..providers.AppImageProvider import AppImageProvider, AppImageListElement
-from .Models import DownloadInterruptedException
 from ..components.AdwEntryRowDefault import AdwEntryRowDefault
-
 from .UpdateManager import UpdateManager
+
 
 class StaticFileUpdater(UpdateManager):
     label = _('Static URL')
     handles_embedded = 'zsync|'
     name = 'StaticFileUpdater'
-    current_download: Optional[requests.Response]
-
-    @staticmethod
-    def get_url_headers(url):
-        headers = {}
-        head_request_error = False
-
-        try:
-            resp = requests.head(url, allow_redirects=True)
-            resp.raise_for_status()
-            headers = resp.headers
-        except Exception as e:
-            head_request_error = True
-            logging.error(str(e))
-            
-        if head_request_error:
-            # If something goes wrong with the Head request, try with stream mode
-            logging.warn('Head request failed, trying with stream mode...')
-
-            try:
-                resp = requests.get(url, allow_redirects=True, stream=True)
-                with resp as r:
-                    r.raise_for_status()
-                    headers = r.headers
-                    r.close()
-            except Exception as e:
-                logging.error(str(e))
-        
-        return headers
-
 
     def __init__(self, el, embedded=False) -> None:
         super().__init__(embedded=embedded, el=el)
         self.form_row = None
-        self.current_download = None
+
+    @classmethod
+    def get_url_headers(cls, url):
+        headers = {'Accept-Encoding': 'identity'}
+        try:
+            with requests.head(url, headers=headers, allow_redirects=True, timeout=cls.REQUEST_TIMEOUT) as response:
+                response.raise_for_status()
+                if response.headers.get('Content-Length'):
+                    return response.headers
+        except requests.RequestException as e:
+            logging.warning('HEAD request failed, trying a streamed GET: %s', e)
+
+        with requests.get(url, headers=headers, stream=True, timeout=cls.REQUEST_TIMEOUT) as response:
+            response.raise_for_status()
+            return response.headers
+
+    @classmethod
+    def get_zsync_header(cls, url):
+        # Only the initial text section is needed, not the binary block checksums.
+        with requests.get(url, stream=True, timeout=cls.REQUEST_TIMEOUT) as response:
+            response.raise_for_status()
+            header = bytearray()
+            for chunk in response.iter_content(4096):
+                header.extend(chunk)
+                if b'\n\n' in header or b'\r\n\r\n' in header:
+                    break
+                if len(header) >= 65536:
+                    raise ValueError(_('Invalid zsync header'))
+
+        return bytes(header).replace(b'\r\n', b'\n').split(b'\n\n', 1)[0].decode('utf-8', errors='replace')
+
+    @staticmethod
+    def _zsync_target(url, header):
+        match = re.search(r'^URL:[ \t]*(.+)$', header, re.MULTILINE)
+        if match:
+            return urljoin(url, match.group(1).strip())
+        parsed = urlsplit(url)
+        return parsed._replace(path=parsed.path.removesuffix('.zsync')).geturl()
 
     def download(self, status_update_cb) -> tuple[str, str]:
-        random_name = get_random_string()
-        fname = f'{self.download_folder}/{random_name}.appimage'
+        self._check_cancelled()
+        url = self.get_embedded_url() or self.get_config().get('url')
+        if not url:
+            raise ValueError(_('Missing download URL'))
 
-        if not os.path.exists(self.download_folder):
-            os.makedirs(self.download_folder)
-
-        dwnl_url = self.get_config().get('url')
-        edwnl_url = self.get_embedded_url()
-
-        if edwnl_url:
-            zsync_file = requests.get(edwnl_url).text
-            zsync_file_header = zsync_file.split('\n\n', 1)[0]
-            url_pattern = r"URL:\s(.*)"
-            match = re.search(url_pattern, zsync_file_header)
-
-            if match:
-                zsyncfile_url = match.group(1)
-
-                if zsyncfile_url.startswith('https://') or \
-                    zsyncfile_url.startswith('http://'):
-                    dwnl_url = zsyncfile_url
-                else:
-                    urlparsed = urlparse(edwnl_url)
-                    pp = posixpath.join(posixpath.dirname(urlparsed.path), zsyncfile_url)
-                    dwnl_url = urlparsed._replace(path=pp,query='',fragment='').geturl()
-            else:
-                dwnl_url = re.sub(r"\.zsync$", "", edwnl_url)
-
-        if not dwnl_url:
-            raise Exception('Missing download URL')
-
-        self.current_download = requests.get(dwnl_url, stream=True)
-        etag = self.current_download.headers.get("etag", '')
-        total_size = int(self.current_download.headers.get("content-length", 0))
-        status = 0
-        block_size = 1024
-
-        if os.path.exists(fname):
-            os.remove(fname)
-
-        d_notify_at = 0.1
-        with open(fname, 'wb') as f:
-            for chunk in self.current_download.iter_content(block_size):
-                f.write(chunk)
-
-                status += block_size
-
-                if total_size:
-                    d_perc = (status / total_size)
-
-                    if d_perc > d_notify_at:
-                        d_notify_at += 0.01
-                        # logging.info(f'Download status {d_perc * 100}')
-                        status_update_cb(status / total_size)
-
-        if os.path.getsize(fname) < total_size:
-            raise DownloadInterruptedException()
-
-        self.current_download = None
-        return fname, etag
-
-    def cancel_download(self):
-        if self.current_download:
-            self.current_download.close()
-            self.current_download = None
-
-    def cleanup(self):
-        if os.path.exists(self.download_folder):
-            shutil.rmtree(self.download_folder)
+        # A plain asset URL is already the binary. Only zsync| metadata
+        # requires a separate request to resolve the actual download URL.
+        if self.embedded and self.embedded.startswith(self.handles_embedded):
+            url = self._zsync_target(url, self.get_zsync_header(url))
+        return self._download_url(url, status_update_cb)
 
     def get_embedded_url(self):
-        if not self.embedded:
-            return None
-        
-        if self.embedded.startswith('https://') or self.embedded.startswith('http://'):
-            return self.embedded
-
-        l = len(self.handles_embedded)
-        return self.embedded[l:]
+        if self.embedded:
+            return self.embedded.removeprefix(self.handles_embedded)
+        return None
 
     def is_update_available(self):
-        e_url = self.get_embedded_url()
-        dwnl_url = self.get_config().get('url')
-
-        if not self.el.file_path:
+        if not self.el or not self.el.file_path:
             return False
 
-        if e_url:
-            zsync_file = requests.get(e_url).text
-            zsync_file_header = zsync_file.split('\n\n', 1)[0]
-            sha_pattern = r"SHA-1:\s*([0-9a-f]{40})"
-            curr_version_hash = get_file_hash(Gio.File.new_for_path(self.el.file_path), alg='sha1')
+        url = self.get_embedded_url() or self.get_config().get('url')
+        if not url:
+            return False
 
-            match = re.search(sha_pattern, zsync_file_header)
+        if self.embedded and self.embedded.startswith(self.handles_embedded):
+            header = self.get_zsync_header(url)
+            match = re.search(r'SHA-1:\s*([0-9a-f]{40})', header)
             if match:
-                updatable = match.group(1) != curr_version_hash
-                logging.info('SHA-1 detected, app updatable: ' + str(updatable))
-                return updatable
+                curr_version_hash = get_file_hash(Gio.File.new_for_path(self.el.file_path), alg='sha1')
+                return match.group(1) != curr_version_hash
+            url = self._zsync_target(url, header)
 
-        headers = StaticFileUpdater.get_url_headers(dwnl_url)
-        resp_cl = int(headers.get('content-length', '0'))
-        old_size = os.path.getsize(self.el.file_path)
-
-        logging.debug(f'StaticFileUpdater: new url has length {resp_cl}, old was {old_size}')
-
-        if resp_cl == 0:
-            return False
-
-        is_size_different = resp_cl != old_size
-        return is_size_different
+        headers = self.get_url_headers(url)
+        size = int(headers.get('Content-Length', 0))
+        return size > 0 and size != os.path.getsize(self.el.file_path)
 
     def load_form_rows(self):
         url = self.get_config().get('url', '')

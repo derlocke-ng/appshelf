@@ -1,20 +1,29 @@
 import os
 import platform
 import re
-import logging
-from typing import Optional, Callable, Literal
+import tempfile
 from abc import ABC, abstractmethod
+from pathlib import Path
+from threading import Event
+from typing import TYPE_CHECKING, Optional, Callable
+
+import requests
 
 from ..lib.constants import TMP_DIR
 from ..lib.ini_config import Config
-from ..providers.AppImageProvider import AppImageListElement
+from .Models import DownloadInterruptedException
+
+if TYPE_CHECKING:
+    from ..providers.AppImageProvider import AppImageListElement
 
 
 class UpdateManager(ABC):
+    REQUEST_TIMEOUT = (10, 30)  # Connect and read timeouts, in seconds
+    CHUNK_SIZE = 64 * 1024
     name = ''
     label = ''
     handles_embedded: Optional[str] = None
-    el: AppImageListElement = None
+    el: 'AppImageListElement | None' = None
     system_arch = platform.machine()
     is_x86 = re.compile(r'(\-|\_|\.)x86(\-|\_|\.)')
     is_arm = re.compile(r'(\-|\_|\.)(arm64|aarch64|armv7l)(\-|\_|\.)')
@@ -23,9 +32,76 @@ class UpdateManager(ABC):
         self.el = el
         self.download_folder = os.path.join(TMP_DIR, 'downloads')
         self.embedded = embedded
+        self._cancelled = Event()
+        self._download_path = None
 
     def cleanup(self):
-        pass
+        if self._download_path:
+            self._download_path.unlink(missing_ok=True)
+            self._download_path = None
+        self._cancelled.clear()
+
+    def cancel_download(self):
+        # Closing the response from GTK can block it on an in-progress read.
+        self._cancelled.set()
+
+    def _check_cancelled(self):
+        if self._cancelled.is_set():
+            raise DownloadInterruptedException()
+
+    def _save_download(self, chunks, total_size, status_update_cb):
+        self._check_cancelled()
+        os.makedirs(self.download_folder, exist_ok=True)
+        downloaded = 0
+        last_percent = 0
+        file = tempfile.NamedTemporaryFile(dir=self.download_folder, suffix='.appimage', delete=False)
+        self._download_path = Path(file.name)
+        try:
+            with file:
+                for chunk in chunks:
+                    self._check_cancelled()
+                    file.write(chunk)
+                    downloaded += len(chunk)
+                    if total_size:
+                        percent = downloaded * 100 // total_size
+                        if last_percent < percent < 100:
+                            status_update_cb(downloaded / total_size)
+                            self._check_cancelled()
+                            last_percent = percent
+
+            self._check_cancelled()
+            if not downloaded or (total_size is not None and downloaded != total_size):
+                raise OSError(_('Incomplete download'))
+            status_update_cb(1.0)
+            self._check_cancelled()
+            return file.name
+        except Exception:
+            self._download_path.unlink(missing_ok=True)
+            self._download_path = None
+            raise
+
+    def _download_url(self, url, status_update_cb):
+        status_update_cb(0.0)
+        self._check_cancelled()
+        try:
+            with requests.get(url, stream=True, timeout=self.REQUEST_TIMEOUT,
+                              headers={'Accept-Encoding': 'identity'}) as response:
+                self._check_cancelled()
+                response.raise_for_status()
+                if response.status_code != 200:
+                    raise requests.HTTPError(_('Unexpected HTTP status: %s') % response.status_code)
+
+                # iter_content decodes compressed responses, so their wire size
+                # cannot be used to measure the number of bytes saved.
+                length = response.headers.get('Content-Length')
+                size = None
+                if length and response.headers.get('Content-Encoding', 'identity') == 'identity':
+                    size = int(length)
+                path = self._save_download(response.iter_content(self.CHUNK_SIZE), size, status_update_cb)
+                return path, response.headers.get('ETag', '')
+        except requests.RequestException:
+            self._check_cancelled()
+            raise
 
     @abstractmethod
     def is_update_available(self) -> 'bool | None':
@@ -33,10 +109,6 @@ class UpdateManager(ABC):
 
     @abstractmethod
     def download(self, status_update_cb: Callable[[float], None]) -> tuple[str, str]:
-        pass
-
-    @abstractmethod
-    def cancel_download(self):
         pass
 
     @abstractmethod

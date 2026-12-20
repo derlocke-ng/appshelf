@@ -1,38 +1,25 @@
-import time
 import logging
 from .lib.terminal import sandbox_sh
-from .lib.utils import check_internet
-from .lib.constants import UPDATES_AVAILABLE_LABEL, ONE_UPDATE_AVAILABLE_LABEL, APP_ID
+from .lib.constants import UPDATES_AVAILABLE_LABEL, ONE_UPDATE_AVAILABLE_LABEL
 from .providers.AppImageProvider import AppImageProvider
 from .models.UpdateManagerChecker import UpdateManagerChecker
 
 class BackgroudUpdatesFetcher():
     @staticmethod
     def fetch():
-        logging.warn('Fetching updates in the background')
-
-        if not check_internet():
-            return
+        logging.info('Fetching updates in the background')
 
         provider = AppImageProvider()
         installed = provider.list_installed()
         updates_available = 0
 
         for el in installed:
-            manager = UpdateManagerChecker.check_url_for_app(el)
-
-            if not manager:
-                continue
-
-            logging.debug(f'Checking app with: {manager.name}')
-
             try:
-                status = manager.is_update_available()
-
-                if status:
+                manager = UpdateManagerChecker.check_url_for_app(el)
+                if manager and manager.is_update_available():
                     updates_available += 1
-            except Exception as e:
-                logging.error(e)
+            except Exception:
+                logging.exception('Could not check for updates to %s', el.name)
 
         if updates_available:
             content = ''
@@ -48,8 +35,3 @@ class BackgroudUpdatesFetcher():
                 sandbox_sh(['gearlever'])
         else:
             logging.warn('No available updates found')
-            
-        
-    
-    
-    

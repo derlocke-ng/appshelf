@@ -3,7 +3,6 @@ import requests
 import os
 import re
 from fnmatch import fnmatch
-from typing import Optional
 from urllib.parse import urlsplit, quote, urlencode
 
 from ..lib import json_config
@@ -17,7 +16,6 @@ from ..components.AdwEntryRowDefault import AdwEntryRowDefault
 # https://gitlab.com/librewolf-community/browser/appimage/-/releases
 
 class GitlabUpdater(UpdateManager):
-    staticfile_manager: Optional[StaticFileUpdater]
     label = 'Gitlab'
     name = 'GitlabUpdater'
     repo_url_row = None
@@ -25,7 +23,6 @@ class GitlabUpdater(UpdateManager):
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.staticfile_manager = None
         self.embedded = False
 
     def get_url_data(self, url):
@@ -67,25 +64,14 @@ class GitlabUpdater(UpdateManager):
             Config.set_app_update_config(self.el, self, config)
 
     def download(self, status_update_cb) -> tuple[str, str]:
+        self._check_cancelled()
         target_asset = self.fetch_target_asset()
         if not target_asset:
             raise Exception(f'Missing target_asset for {self.name} instance')
 
         dwnl = target_asset['direct_asset_url']
-        self.staticfile_manager = StaticFileUpdater(self.el, dwnl)
-        fname, etag = self.staticfile_manager.download(status_update_cb)
-
-        self.staticfile_manager = None
+        fname, _ = self._download_url(dwnl, status_update_cb)
         return fname, target_asset['id']
-
-    def cancel_download(self):
-        if self.staticfile_manager:
-            self.staticfile_manager.cancel_download()
-            self.staticfile_manager = None
-
-    def cleanup(self):
-        if self.staticfile_manager:
-            self.staticfile_manager.cleanup()
 
     def fetch_target_asset(self):
         conf = self.get_config()
@@ -101,13 +87,9 @@ class GitlabUpdater(UpdateManager):
             'releases'
         ])
 
-        try:
-            rel_data_resp = requests.get(rel_url)
+        with requests.get(rel_url, timeout=self.REQUEST_TIMEOUT) as rel_data_resp:
             rel_data_resp.raise_for_status()
             rel_data = rel_data_resp.json()
-        except Exception as e:
-            logging.error(e)
-            return
 
         logging.debug(f'Found {len(rel_data)} assets from {rel_url}')
 
@@ -149,11 +131,11 @@ class GitlabUpdater(UpdateManager):
         target_asset = self.fetch_target_asset()
 
         if target_asset:
-            asset_head_req = requests.head(target_asset['direct_asset_url'])
+            asset_headers = StaticFileUpdater.get_url_headers(target_asset['direct_asset_url'])
 
             is_size_different = False
             old_size = os.path.getsize(self.el.file_path)
-            asset_size = asset_head_req.headers.get('content-length', None)
+            asset_size = asset_headers.get('content-length', None)
 
             if asset_size:
                 asset_size = int(asset_size)
