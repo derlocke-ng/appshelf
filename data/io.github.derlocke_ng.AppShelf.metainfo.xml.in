@@ -36,6 +36,11 @@
         </screenshot>
     </screenshots>
     <releases>
+        <release type="stable" version="1.0.1" date="2026-12-20">
+            <description>
+                <p>AppShelf 1.0.1 shows which apps failed an update check and lets you update the rest. You can edit an update source without losing your saved settings. When you add several AppImages, you can follow progress or close the window and let the installation finish. If one file fails, the others continue. If the trash is unavailable, AppShelf asks before permanently deleting an AppImage.</p>
+            </description>
+        </release>
         <release type="stable" version="1.0.0" date="2026-12-20">
             <description>
                 <p>AppShelf 1.0.0 improves release matching across GitHub, GitLab, Codeberg and Forgejo, including CPU architecture and filenames with different AppImage extensions. Updates and metadata reloads keep your launch options and update sources. The app also avoids duplicate entries for the same file and handles unavailable desktop notifications.</p>
