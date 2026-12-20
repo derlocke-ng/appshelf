@@ -27,6 +27,7 @@ src/gtk/tutorial/last.ui
 
 src/models/AppListElement.py
 src/models/AppsListSection.py
+src/models/GithubUpdater.py
 src/models/Models.py
 src/models/StaticFileUpdater.py
 src/models/UpdateManager.py

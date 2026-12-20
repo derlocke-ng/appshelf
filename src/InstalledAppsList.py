@@ -14,6 +14,7 @@ from .WelcomeScreen import WelcomeScreen
 from .lib.utils import get_application_window
 from .lib.async_utils import _async, idle
 from .lib.constants import RESOURCE_PATH
+from .models.GithubUpdater import GithubRateLimitError
 from .models.UpdateManagerChecker import UpdateManagerChecker
 from .models.Settings import Settings
 from .UpdateQueue import UpdateQueue
@@ -158,6 +159,7 @@ class InstalledAppsList(Gtk.ScrolledWindow):
 
     def update_buttons(self):
         busy = self.queue.busy
+        self.updates_btn.set_tooltip_text(None)
         self.updates_btn.set_sensitive(not busy and not self.checking)
         self.update_all_btn.set_visible(busy or bool(self.available))
         self.update_all_btn.set_label(_('View updates') if busy else self.UPDATE_ALL_LABEL)
@@ -199,20 +201,22 @@ class InstalledAppsList(Gtk.ScrolledWindow):
     @_async
     def fetch_updates(self, apps):
         available = {}
-        failed = False
+        error_label = None
         for app in apps:
             try:
                 manager = UpdateManagerChecker.check_url_for_app(app)
                 if manager and manager.is_update_available():
                     available[app.file_path] = manager
+            except GithubRateLimitError as error:
+                error_label = str(error)
             except Exception:
                 logging.exception('Could not check for updates to %s', app.name)
-                failed = True
+                error_label = error_label or self.CHECK_FAILED_LABEL
 
-        self.complete_updates_fetch(available, failed)
+        self.complete_updates_fetch(available, error_label)
 
     @idle
-    def complete_updates_fetch(self, available, failed):
+    def complete_updates_fetch(self, available, error_label):
         self.checking = False
         self.available.clear()
         for row in self.installed_apps_list_rows:
@@ -222,10 +226,11 @@ class InstalledAppsList(Gtk.ScrolledWindow):
             self.update_row(row)
 
         self.update_buttons()
-        if failed:
-            self.updates_btn.set_tooltip_text(self.CHECK_FAILED_LABEL)
-        if not self.queue.busy and not self.available:
-            self.updates_btn.set_label(self.CHECK_FAILED_LABEL if failed else self.NO_UPDATES_FOUND_LABEL)
+        if error_label:
+            self.updates_btn.set_label(error_label)
+            self.updates_btn.set_tooltip_text(self.CHECK_FOR_UPDATES_LABEL)
+        elif not self.queue.busy and not self.available:
+            self.updates_btn.set_label(self.NO_UPDATES_FOUND_LABEL)
 
     def trigger_filter_list(self, widget):
         if not self.installed_apps_list:

@@ -15,6 +15,7 @@
         <p>Update one app or queue several. You can browse other apps or close the window while the updates finish.</p>
     </description>
     <releases>
+        <release type="development" version="0.1.1" date="2026-12-20"/>
         <release type="development" version="0.1.0" date="2026-12-20"/>
     </releases>
     <content_rating type="oars-1.1"/>

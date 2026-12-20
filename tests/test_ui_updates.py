@@ -24,6 +24,7 @@ if ISOLATED:
 
     from src.lib.ini_config import Config
     from src.main import GearleverApplication
+    from src.models.GithubUpdater import GithubRateLimitError
     from src.models.Settings import Settings
     from src.models.StaticFileUpdater import StaticFileUpdater
     from src.providers.providers_list import appimage_provider
@@ -108,6 +109,22 @@ class UpdateTests(unittest.TestCase):
         row = next(r for r in self.apps.installed_apps_list_rows if r._app.name == name)
         self.apps.installed_apps_list.emit('row-activated', row)
         self.wait_for(lambda: self.details.title.get_text() == name, f'{name} details')
+
+    def test_rate_limit_shows_retry_time_without_hiding_other_updates(self):
+        self.prepare_updates()
+        limit = GithubRateLimitError(time.time() + 120)
+        with patch.object(StaticFileUpdater, 'is_update_available', side_effect=[limit, True, limit]), \
+                patch.object(self.details, 'show_update_error_dialog') as dialog:
+            self.click(self.apps.updates_btn)
+            self.wait_for(lambda: not self.apps.checking, 'bulk check')
+            self.assertEqual(self.apps.updates_btn.get_label(), str(limit))
+            self.assertTrue(self.apps.update_all_btn.get_visible())
+            self.assertEqual([m.el.name for m in self.apps.available.values()], ['Beta'])
+            self.open_details('Alpha')
+            update = self.details.update_action_button
+            self.wait_for(lambda: update.get_label() == str(limit), 'GitHub retry time')
+            self.assertFalse(update.is_sensitive())
+            dialog.assert_not_called()
 
     def test_single_update_does_not_replace_another_apps_details(self):
         self.prepare_updates()

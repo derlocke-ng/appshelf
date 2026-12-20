@@ -7,7 +7,7 @@ AppShelf is a local fork of [Gear Lever 4.6.2](https://github.com/mijorus/gearle
 The x86-64 bundle uses the GNOME 50 runtime. From the directory containing the bundle, run
 
 ```sh
-flatpak install --user --bundle appshelf-0.1.0-x86_64.flatpak
+flatpak install --user --bundle appshelf-0.1.1-x86_64.flatpak
 flatpak run io.github.derlocke_ng.AppShelf
 ```
 
@@ -26,6 +26,8 @@ Review the file and its hashes. Choose **Unlock** to read the app metadata, then
 ## Update apps
 
 Use **Check for updates** and **Update all**, or open one app and choose **Update**. The app list stays usable during downloads. Choose **View updates** to check progress or cancel pending work. If an app is running, close it and retry the skipped update.
+
+AppShelf reuses GitHub release information for ten minutes while open. If GitHub limits requests, AppShelf shows when you can try again. Other update sources still work.
 
 Closing the window lets the current queue finish in the background. Reopening AppShelf shows the same session. Once the queue finishes with the window hidden, AppShelf sends a desktop notification and exits. Background checks at login remain optional and only report available updates.
 

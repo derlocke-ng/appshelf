@@ -3,6 +3,9 @@ import requests
 import os
 import re
 import fnmatch
+from threading import Lock
+from math import ceil
+from time import localtime, strftime, time
 from gi.repository import Adw, Gio
 from urllib.parse import urlsplit
 
@@ -14,10 +17,60 @@ from .UpdateManager import UpdateManager
 from .StaticFileUpdater import StaticFileUpdater
 from ..components.AdwEntryRowDefault import AdwEntryRowDefault
 
+
+class GithubRateLimitError(Exception):
+    def __init__(self, retry_at):
+        # Round up so retrying at the displayed minute won't be too early.
+        retry_time = strftime('%H:%M', localtime(ceil(retry_at / 60) * 60))
+        super().__init__(_('GitHub limit · retry at {time}').format(time=retry_time))
+
+
 class GithubUpdater(UpdateManager):
     handles_embedded = 'gh-releases-zsync|'
     label = 'Github'
     name = 'GithubUpdater'
+
+    # List, details and download workers create separate updater instances.
+    # Share only the release metadata, never the installed file comparison.
+    _releases = {}
+    _release_lock = Lock()
+    _retry_at = 0
+    _cache_seconds = 10 * 60
+
+    @classmethod
+    def _get_release_data(cls, url):
+        with cls._release_lock:
+            now = time()
+            cached = cls._releases.get(url)
+            if cached and now < cached[0]:
+                return cached[1]
+            if now < cls._retry_at:
+                raise GithubRateLimitError(cls._retry_at)
+
+            with requests.get(url, timeout=cls.REQUEST_TIMEOUT) as response:
+                headers = response.headers
+                exhausted = headers.get('X-RateLimit-Remaining') == '0'
+                limited = response.status_code == 429 or (
+                    response.status_code == 403 and
+                    (exhausted or 'Retry-After' in headers or 'rate limit' in response.text.lower())
+                )
+                if limited or exhausted:
+                    now = time()
+                    delay = headers.get('Retry-After', '')
+                    reset = headers.get('X-RateLimit-Reset', '')
+                    retry = now + int(delay) if delay.isdigit() else 0
+                    if exhausted and reset.isdigit():
+                        retry = max(retry, int(reset))
+                    cls._retry_at = retry if retry > now else now + 60
+                    logging.info('GitHub API limit reached, retry at %s',
+                                 strftime('%H:%M:%S', localtime(cls._retry_at)))
+                    if limited:
+                        raise GithubRateLimitError(cls._retry_at)
+
+                response.raise_for_status()
+                data = response.json()
+                cls._releases[url] = (time() + cls._cache_seconds, data)
+                return data
 
     def __init__(self, el, embedded=False) -> None:
         super().__init__(embedded=embedded, el=el)
@@ -168,14 +221,10 @@ class GithubUpdater(UpdateManager):
             'releases',
         ])
 
-        rel_data = []
-
         if not allow_prereleases:
-            rel_url += f'/latest'
+            rel_url += '/latest'
 
-        with requests.get(rel_url, timeout=self.REQUEST_TIMEOUT) as rel_data_resp:
-            rel_data_resp.raise_for_status()
-            rel_data = rel_data_resp.json()
+        rel_data = self._get_release_data(rel_url)
         if not allow_prereleases:
             rel_data = [rel_data]
 

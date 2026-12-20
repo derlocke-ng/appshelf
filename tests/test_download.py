@@ -20,13 +20,83 @@ gettext.install('gearlever')
 from src.models.StaticFileUpdater import StaticFileUpdater
 from src.models.CodebergUpdater import CodebergUpdater
 from src.models.ForgejoUpdater import ForgejoUpdater
-from src.models.GithubUpdater import GithubUpdater
+from src.models.GithubUpdater import GithubRateLimitError, GithubUpdater
 from src.models.GitlabUpdater import GitlabUpdater
 from src.models.Models import DownloadInterruptedException
 
 
 # A binary that happens to contain a zsync-like line must still be downloaded as is.
 PAYLOAD = b'\x7fELF\nURL: /wrong-target\n\n' + bytes(range(256)) * 600
+
+
+class TestGithubChecks(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(GithubUpdater, '_releases', {}))
+        self.enterContext(patch.object(GithubUpdater, '_retry_at', 0))
+        self.now = self.enterContext(patch('src.models.GithubUpdater.time', return_value=1000))
+        self.get = self.enterContext(patch('requests.get'))
+
+    @staticmethod
+    def response(status=200, **headers):
+        response = requests.Response()
+        response.status_code = status
+        response.headers.update(headers)
+        response._content = b'{"draft":false,"assets":[{"name":"App.AppImage","size":3}]}'
+        response._content_consumed = True
+        return response
+
+    def test_check_reuses_release_but_compares_current_file(self):
+        self.get.return_value = self.response()
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(folder) / 'App.AppImage'
+        app = SimpleNamespace(file_path=str(path))
+        source = 'gh-releases-zsync|owner|repo|latest|App.AppImage'
+        path.write_bytes(b'v1')
+        self.assertTrue(GithubUpdater(app, source).is_update_available())
+        path.write_bytes(b'v2!')
+        self.assertFalse(GithubUpdater(app, source).is_update_available())
+        self.get.assert_called_once()
+        self.now.return_value += GithubUpdater._cache_seconds
+        self.assertFalse(GithubUpdater(app, source).is_update_available())
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_rate_limit_shared_until_reset_with_cached_release_still_available(self):
+        self.get.side_effect = [
+            self.response(),
+            self.response(403, **{'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '1250'}),
+            self.response(),
+        ]
+        latest = GithubUpdater._get_release_data('repo/releases/latest')
+        with self.assertRaises(GithubRateLimitError):
+            GithubUpdater._get_release_data('repo/releases')
+        self.now.return_value = 1249
+        with self.assertRaises(GithubRateLimitError):
+            GithubUpdater._get_release_data('other/releases/latest')
+        self.assertEqual(GithubUpdater._get_release_data('repo/releases/latest'), latest)
+        self.assertEqual(self.get.call_count, 2)
+        self.now.return_value = 1250
+        GithubUpdater._get_release_data('other/releases/latest')
+        self.assertEqual(self.get.call_count, 3)
+
+    def test_forbidden_repo_does_not_block_others_and_retry_after_is_relative(self):
+        self.get.side_effect = [self.response(403), self.response(429, **{'Retry-After': '12'}), self.response()]
+        with self.assertRaises(requests.HTTPError):
+            GithubUpdater._get_release_data('private')
+        with self.assertRaises(GithubRateLimitError):
+            GithubUpdater._get_release_data('public')
+        self.now.return_value += 11
+        with self.assertRaises(GithubRateLimitError):
+            GithubUpdater._get_release_data('public')
+        self.now.return_value += 1
+        GithubUpdater._get_release_data('public')
+        self.assertEqual(self.get.call_count, 3)
+
+    def test_final_successful_response_is_usable(self):
+        self.get.return_value = self.response(**{'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '1200'})
+        self.assertIn('assets', GithubUpdater._get_release_data('last'))
+        with self.assertRaises(GithubRateLimitError):
+            GithubUpdater._get_release_data('another')
+        self.get.assert_called_once()
 
 
 class Server(BaseHTTPRequestHandler):

@@ -9,6 +9,7 @@ from gi.repository import Gtk, GObject, Adw, Gdk, Gio, Pango, GLib
 
 from .lib.ini_config import Config
 from .UpdateQueue import UpdateQueue
+from .models.GithubUpdater import GithubRateLimitError
 from .models.Models import InternalError
 from .models.UpdateManager import UpdateManager
 from .models.UpdateManagerChecker import UpdateManagerChecker
@@ -622,6 +623,8 @@ class AppDetails(Gtk.ScrolledWindow):
     def _check_updates(self, manager, check_id):
         try:
             self._checked(manager, check_id, manager.is_update_available(), None)
+        except GithubRateLimitError as error:
+            self._checked(manager, check_id, False, error)
         except Exception as error:
             logging.exception('Update check failed for %s', manager.el.name)
             self._checked(manager, check_id, False, error)
@@ -633,7 +636,9 @@ class AppDetails(Gtk.ScrolledWindow):
             return
 
         manager.el.is_updatable_from_url = available
-        if error:
+        if isinstance(error, GithubRateLimitError):
+            label = str(error)
+        elif error:
             self.show_update_error_dialog(str(error))
             label = _('Update check failed')
         elif available:
