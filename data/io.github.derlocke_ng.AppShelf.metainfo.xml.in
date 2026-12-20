@@ -36,6 +36,11 @@
         </screenshot>
     </screenshots>
     <releases>
+        <release type="stable" version="0.1.2" date="2026-12-20">
+            <description>
+                <p>AppShelf now stores temporary AppImage downloads in its own cache and cleans up unfinished previews when you quit. The Flatpak no longer requests access to the shared temporary directory. This release also updates the networking libraries and certificate bundle, and builds the 7-Zip and DwarFS tools from source.</p>
+            </description>
+        </release>
         <release type="stable" version="0.1.1" date="2026-12-20">
             <description>
                 <p>This first stable release of AppShelf builds on Gear Lever 4.6.2 by Lorenzo Paderi and the Gear Lever contributors.</p>
