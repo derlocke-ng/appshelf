@@ -1,26 +1,11 @@
 import logging
 from typing import Callable
-from urllib.parse import urlsplit
 
 from gi.repository import Adw, GLib, Gtk
 
 from .lib.async_utils import _async, idle
-from .lib.utils import has_appimage_header
+from .lib.utils import has_appimage_header, parse_download_url
 from .models.StaticFileUpdater import StaticFileUpdater
-
-
-def parse_download_url(text: str) -> str | None:
-    url = text.strip()
-    try:
-        parts = urlsplit(url)
-        if (parts.scheme in ('http', 'https') and parts.hostname and
-                parts.username is None and parts.port != 0 and
-                not any(c.isspace() or c == '\\' for c in url)):
-            return parts._replace(fragment='').geturl()
-    except ValueError:
-        # urlsplit and .port reject malformed IPv6 addresses and ports.
-        pass
-    return None
 
 
 class UrlImport:

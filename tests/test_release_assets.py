@@ -41,6 +41,21 @@ class ReleaseAssetTests(unittest.TestCase):
         self.assertEqual(result['asset']['name'], 'Tool.AppImage')
         self.assertEqual(result['zsync']['name'], 'Tool.AppImage.zsync')
 
+    def test_missing_embedded_release_is_not_reported_as_up_to_date(self):
+        self.config.clear()
+        self.github.return_value = release('Other.AppImage')
+        manager = GithubUpdater(SimpleNamespace(file_path=__file__),
+                                'gh-releases-zsync|org|app|latest|Tool.AppImage.zsync')
+        self.assertIsNone(manager.is_update_available())
+
+    def test_static_source_requires_a_valid_server(self):
+        manager = StaticFileUpdater(None)
+        for url in ('https://', 'http:///file', 'https://bad host/a', 'https://host:bad/file'):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                manager.validate_config({'url': url})
+        manager.validate_config({'url': 'https://example.org:8443/path/to/file.AppImage?build=stable'})
+        self.get.assert_not_called()
+
     def test_latest_pre_only_selects_prereleases_and_latest_all_includes_stable(self):
         self.github.return_value = [
             release('draft.AppImage', draft=True, prerelease=True),
@@ -96,6 +111,66 @@ class ReleaseAssetTests(unittest.TestCase):
         manager.repo_url_row.get_text.return_value = 'https://example.org/team/tool'
         with self.assertRaises(ValueError):
             manager.validate_config(manager.get_config_from_form())
+
+    def test_release_forms_require_a_filename_or_pattern(self):
+        for provider in (GithubUpdater, GitlabUpdater, ForgejoUpdater, CodebergUpdater):
+            manager = provider(el=None)
+            manager.repo_url_row = Mock()
+            manager.repo_url_row.get_text.return_value = (
+                'team/tool' if provider in (GithubUpdater, CodebergUpdater) else 'https://example.org/team/tool')
+            manager.repo_filename_row = Mock()
+            with self.subTest(provider=provider.name):
+                for filename in ('', ' \t '):
+                    manager.repo_filename_row.get_text.return_value = filename
+                    with self.assertRaisesRegex(ValueError, 'release file name'):
+                        manager.validate_config(manager.get_config_from_form())
+                manager.repo_filename_row.get_text.return_value = ' Tool-*.AppImage '
+                config = manager.get_config_from_form()
+                manager.validate_config(config)
+                self.assertEqual(config['repo_filename'], 'Tool-*.AppImage')
+        self.get.assert_not_called()
+        self.github.assert_not_called()
+
+    def test_incomplete_repositories_report_the_repository_field(self):
+        paths = ('', 'team/', '/tool', 'team//tool', 'team/ /tool')
+        urls = tuple('https://example.org/' + path for path in paths) + (
+            'https:///team/tool', 'https://[example/team/tool', 'https://example.org:bad/team/tool')
+        for provider, invalid in [
+            (GithubUpdater, (*paths, 'https://github.com/team/', 'https://github.com//tool')),
+            (CodebergUpdater, paths),
+            (ForgejoUpdater, urls),
+            (GitlabUpdater, (*urls, 'https://example.org/team/-/releases')),
+        ]:
+            manager = provider(el=None)
+            manager.repo_url_row = Mock()
+            manager.repo_filename_row = Mock()
+            manager.repo_filename_row.get_text.return_value = 'Tool-*.AppImage'
+            for value in invalid:
+                with self.subTest(provider=provider.name, value=value):
+                    manager.repo_url_row.get_text.return_value = value
+                    with self.assertRaisesRegex(ValueError, 'repository'):
+                        manager.validate_config(manager.get_config_from_form())
+        self.get.assert_not_called()
+        self.github.assert_not_called()
+
+    def test_pasted_github_url_keeps_explicit_tag_and_pattern(self):
+        manager = GithubUpdater(None)
+        manager.repo_url_row = Mock()
+        manager.repo_filename_row = Mock()
+        manager.repo_filename_row.get_text.return_value = 'Tool-*.AppImage'
+        manager.release_tag_row = Mock()
+        manager.release_tag_row.get_text.return_value = 'build/nightly'
+        for suffix in ('download/v1/Tool-1.AppImage', 'download/twilight/Tool.AppImage',
+                       'latest/download/Tool.AppImage', 'tag/stable'):
+            with self.subTest(suffix=suffix):
+                manager.repo_url_row.get_text.return_value = 'https://github.com/team/tool/releases/' + suffix
+                config = manager.get_config_from_form()
+                manager.validate_config(config)
+                self.assertEqual(config['repo'], 'team/tool')
+                self.assertEqual(config['repo_filename'], 'Tool-*.AppImage')
+                self.assertEqual(config['release_tag'], 'build/nightly')
+        manager.release_tag_row.set_text.assert_not_called()
+        manager.repo_filename_row.set_text.assert_not_called()
 
     def test_pasted_moving_tag_survives_reload_and_can_be_cleared(self):
         manager = GithubUpdater(None)

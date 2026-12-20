@@ -18,7 +18,7 @@ from src.models.AppListElement import InstalledStatus
 from src.models.Settings import Settings
 from src.models.UpdateManagerChecker import UpdateManagerChecker
 from src.preferences import Preferences
-from src.providers.AppImageProvider import AppImageListElement, AppImageProvider
+from src.providers.AppImageProvider import AppImageListElement, AppImageProvider, TrashUnavailable
 from gi.repository import Gio, GLib, Gtk
 
 
@@ -70,6 +70,64 @@ class AppImageFolderTests(unittest.TestCase):
         Preferences.on_select_default_location_response(Mock(settings=self.settings), self.dialog, None)
         self.settings.set_string.assert_not_called()
         self.alert.assert_not_called()
+
+
+class RemovalTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.image = self.root / 'Tool.AppImage'
+        self.launcher = self.root / 'tool.desktop'
+        self.icon = self.root / '.icons' / 'tool.png'
+        self.icon.parent.mkdir()
+        for path in (self.image, self.launcher, self.icon):
+            path.touch()
+        entry = Mock()
+        entry.getFileName.return_value = str(self.launcher)
+        entry.getIcon.return_value = str(self.icon)
+        entry.get.return_value = 'Tool'
+        self.app = AppImageListElement(
+            name='Tool', description='', provider='AppImage', installed_status=InstalledStatus.INSTALLED,
+            file_path=str(self.image), desktop_file_path=str(self.launcher), desktop_entry=entry)
+        self.provider = AppImageProvider()
+        self.delete_config = self.enterContext(patch.object(Config, 'delete_app_config'))
+        gio = self.enterContext(patch('src.providers.AppImageProvider.Gio'))
+        self.trash = gio.File.new_for_path.return_value.trash
+
+    def test_unavailable_trash_preserves_the_entire_installation(self):
+        self.trash.side_effect = [OSError('Trash unavailable'), False]
+        for failure in ('exception', 'false return'):
+            with self.subTest(failure=failure), self.assertLogs(level='ERROR'), \
+                    self.assertRaisesRegex(TrashUnavailable, 'trash'):
+                self.provider.uninstall(self.app)
+            self.assertTrue(all(path.is_file() for path in (self.image, self.launcher, self.icon)))
+            self.assertIs(self.app.installed_status, InstalledStatus.INSTALLED)
+            self.delete_config.assert_not_called()
+
+    def test_explicit_delete_removes_the_installation_and_its_own_icon(self):
+        self.provider.uninstall(self.app, force_delete=True)
+        self.trash.assert_not_called()
+        self.assertFalse(any(path.exists() for path in (self.image, self.launcher, self.icon)))
+        self.assertIs(self.app.installed_status, InstalledStatus.NOT_INSTALLED)
+        self.delete_config.assert_called_once_with(self.app)
+
+    def test_successful_trash_leaves_custom_icon_alone(self):
+        custom = self.root / 'tool.png'
+        custom.touch()
+        self.app.desktop_entry.getIcon.return_value = str(custom)
+        trashed = self.root / 'trashed'
+        self.trash.side_effect = lambda _: self.image.rename(trashed)
+        self.provider.uninstall(self.app, remove_configuration=False)
+        self.assertTrue(trashed.exists())
+        self.assertFalse(self.launcher.exists())
+        self.assertTrue(custom.is_file())
+        self.delete_config.assert_not_called()
+
+    def test_icon_owned_by_another_app_is_preserved(self):
+        other = self.icon.with_name('other.svg')
+        other.touch()
+        self.app.desktop_entry.getIcon.return_value = str(other)
+        self.provider.uninstall(self.app, force_delete=True)
+        self.assertTrue(other.is_file())
 
 
 class NixOSLaunchTests(unittest.TestCase):

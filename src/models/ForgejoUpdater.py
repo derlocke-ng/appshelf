@@ -23,23 +23,24 @@ class ForgejoUpdater(UpdateManager):
         self.allow_prereleases_row = None
 
     def get_url_data(self, url: str):
-        paths = []
-        if url.startswith('https://'):
-            logging.debug(f'ForgejoUpdater: found http url, trying to detect forgejo data')
+        if not url or not url.startswith('https://') or any(c.isspace() for c in url):
+            return None
+
+        try:
             urldata = urlsplit(url)
-
-            paths = urldata.path.split('/')
-
-            if len(paths) < 3:
+            if not urldata.hostname or urldata.port == 0:
                 return None
+        except ValueError:
+            return None
 
-            return {
-                'netloc': urldata.netloc,
-                'username': paths[1],
-                'repo': paths[2],
-            }
-        
-        return None
+        paths = urldata.path.split('/')
+        if len(paths) < 3 or not paths[1] or not paths[2]:
+            return None
+        return {
+            'netloc': urldata.netloc,
+            'username': paths[1],
+            'repo': paths[2],
+        }
 
     def migrate_v2(self):
         app_config = json_config.read_config_for_app(self.el)
@@ -180,7 +181,7 @@ class ForgejoUpdater(UpdateManager):
         }
     
     def validate_config(self, config):
-        data = self.get_url_data(config['repo_url'])
-
-        if not data:
-            raise Exception(f'Invalid {self.name} url')
+        if not self.get_url_data(config.get('repo_url')):
+            raise ValueError(_('Enter the full HTTPS URL of the Forgejo repository'))
+        if not (config.get('repo_filename') or '').strip():
+            raise ValueError(_('Enter a release file name or pattern, such as Tool-*.AppImage'))

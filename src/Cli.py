@@ -10,7 +10,7 @@ from .BackgroudUpdatesFetcher import BackgroudUpdatesFetcher
 from .lib.constants import FETCH_UPDATES_ARG
 from .lib.utils import make_option
 from .providers.providers_list import appimage_provider
-from .providers.AppImageProvider import AppImageUpdateLogic
+from .providers.AppImageProvider import AppImageUpdateLogic, TrashUnavailable
 from .lib.ini_config import Config
 from .models.UpdateManagerChecker import UpdateManagerChecker
 from .models.UpdateManager import UpdateManager
@@ -156,18 +156,23 @@ class Cli():
             print('This AppImage is not integrated')
             sys.exit(1)
 
-        q = 'Do you really want to delete this AppImage?'
-
-        if force:
-            q += ' This action is irreversible'
+        q = ('Permanently delete this AppImage? This cannot be undone.' if force
+             else 'Move this AppImage to the trash?')
 
         ans = 'n'
         if not assume_yes:
             ans = Cli.ask(f'{q} (y/N)', ['y', 'Y', 'n', 'N'])
 
         if ans.lower() == 'y' or assume_yes:
-            appimage_provider.uninstall(el, force_delete=force)
-            print(f'{el.file_path} was removed sucessfully')
+            try:
+                appimage_provider.uninstall(el, force_delete=force)
+            except TrashUnavailable as error:
+                print(f'{el.file_path}: {error} Use --delete to permanently delete it instead.', file=sys.stderr)
+                sys.exit(1)
+            except OSError as error:
+                print(f'Could not remove {el.file_path}: {error}', file=sys.stderr)
+                sys.exit(1)
+            print(f'{el.file_path} was removed successfully')
 
     @staticmethod
     def remove_all(argv):
@@ -193,17 +198,20 @@ class Cli():
 
     @staticmethod
     def set_update_source(argv):
-        u_managers = ', '.join([n.name for n in UpdateManagerChecker.get_models()])
-        el = None
+        if '--unset' in argv and '--help' not in argv:
+            g_file = Cli._get_file_from_args(argv)
+            el = appimage_provider.create_list_element_from_file(g_file)
+            Config.delete_app_update_config(el)
+            sys.exit(0)
 
+        models = {model.name: model for model in UpdateManagerChecker.get_models()}
         manager_name = Cli._get_arg_value(argv, '--manager')
-        selected_model: UpdateManager = UpdateManagerChecker.get_model_by_name(manager_name or '')
-        manager_config_template = []
+        selected_model = models.get(manager_name)
 
-        if (not manager_name) or (not selected_model):
+        if not selected_model:
             Cli._print_help_if_requested(argv, [
-                ['--manager <manager>', f'Specify an update manager between: {u_managers}'],
-                ['--unset', f'Unset a custom config for an app'],
+                ['--manager <manager>', 'Choose an update manager from ' + ', '.join(models)],
+                ['--unset', 'Remove a custom update source'],
             ], text='Usage: --set-update-source <file_path> --manager <manager> [...OPTIONS]')
 
             print('Error: "%s" is not a valid update manager' % manager_name)
@@ -223,10 +231,6 @@ class Cli():
 
         update_options = Cli._get_key_pairs(argv)
 
-        if '--unset' in argv:
-            Config.delete_app_update_config(el)
-            sys.exit(0)
-
         if set(manager_config_template.keys()) != set(update_options.keys()):
             print('Missing or invalid update configuration, required keys: ' + ', '.join(manager_config_template.keys()))
             sys.exit(1)
@@ -240,9 +244,12 @@ class Cli():
 
                 update_options[k] = (update_options[k] in ['1', 'true'])
 
-        manager.validate_config(update_options)
+        try:
+            manager.validate_config(update_options)
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+            sys.exit(1)
 
-        Config.delete_app_update_config(el)
         Config.set_app_update_config(el, manager, update_options)
 
         sys.exit(0)
@@ -369,7 +376,13 @@ class Cli():
         for el in appimage_provider.list_installed():
             try:
                 manager = UpdateManagerChecker.check_url_for_app(el)
-                if manager and manager.is_update_available():
+                if not manager:
+                    continue
+                available = manager.is_update_available()
+                if available is None:
+                    failed = True
+                    print(f'No matching release file found for {el.file_path}', file=sys.stderr)
+                elif available:
                     updates.append(manager)
             except Exception as error:
                 failed = True

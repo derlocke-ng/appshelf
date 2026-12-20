@@ -1,4 +1,5 @@
 import logging
+import re
 import requests
 from urllib.parse import urlsplit
 from gi.repository import Adw
@@ -33,7 +34,7 @@ class CodebergUpdater(UpdateManager):
 
             paths = urldata.path.split('/')
 
-            if len(paths) < 3:
+            if len(paths) < 3 or not paths[1] or not paths[2]:
                 return None
 
             return {
@@ -128,7 +129,7 @@ class CodebergUpdater(UpdateManager):
             text=repo_url,
             icon_name='gl-git',
             sensitive=True,
-            title=('Username/Repo')
+            title=_('Owner/repository')
         )
 
         self.repo_filename_row = AdwEntryRowDefault(
@@ -170,5 +171,7 @@ class CodebergUpdater(UpdateManager):
         }
 
     def validate_config(self, config):
-        if (len(config.get('repo', '').split('/'))) != 2:
-            raise Exception(f'Invalid data, please enter <username>/<repo>')
+        if not re.fullmatch(r'[\w.-]+/[\w.-]+', config.get('repo') or ''):
+            raise ValueError(_('Enter the Codeberg repository as owner/repository'))
+        if not (config.get('repo_filename') or '').strip():
+            raise ValueError(_('Enter a release file name or pattern, such as Tool-*.AppImage'))

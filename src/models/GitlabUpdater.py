@@ -23,15 +23,18 @@ class GitlabUpdater(UpdateManager):
         self.embedded = False
 
     def get_url_data(self, url):
-        if not url.startswith('https://'):
+        if not url or not url.startswith('https://') or any(c.isspace() for c in url):
             return None
 
-        logging.debug(f'GitlabUpdater: found http url, trying to detect gitlab data')
-        urldata = urlsplit(url)
+        try:
+            urldata = urlsplit(url)
+            if not urldata.hostname or urldata.port == 0:
+                return None
+        except ValueError:
+            return None
 
-        project = urldata.path.partition('/-/')[0].strip('/').removesuffix('.git')
-
-        if not urldata.netloc or '/' not in project:
+        project = urldata.path.partition('/-/')[0].removeprefix('/').rstrip('/').removesuffix('.git')
+        if '/' not in project or not all(project.split('/')):
             return None
 
         return {
@@ -154,7 +157,7 @@ class GitlabUpdater(UpdateManager):
         }
 
     def validate_config(self, config):
-        data = self.get_url_data(config['repo_url'])
-
-        if not data:
-            raise Exception(f'Invalid {self.name} url')
+        if not self.get_url_data(config.get('repo_url')):
+            raise ValueError(_('Enter the full HTTPS URL of the GitLab repository'))
+        if not (config.get('repo_filename') or '').strip():
+            raise ValueError(_('Enter a release file name or pattern, such as Tool-*.AppImage'))

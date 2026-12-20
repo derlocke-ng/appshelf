@@ -274,8 +274,7 @@ class GithubUpdater(UpdateManager):
                 is_size_different = target_asset['asset']['size'] != old_size
                 return is_size_different
 
-        config = self.get_config()
-        if config.get('repo_filename'):
+        if self.embedded or self.get_config().get('repo_filename'):
             return None
 
         return False
@@ -348,23 +347,29 @@ class GithubUpdater(UpdateManager):
             repo_filename = self.repo_filename_row.get_text().strip()
 
         if repo.startswith('https://'):
-            parsed = urlsplit(repo)
-            parts = parsed.path.strip('/').split('/')
+            try:
+                parsed = urlsplit(repo)
+            except ValueError:
+                raise ValueError(_('Enter owner/repository or a GitHub repository URL')) from None
+            parts = parsed.path.removeprefix('/').rstrip('/').split('/')
             if parsed.netloc.lower() == 'github.com' and len(parts) >= 2:
+                suggested_tag = ''
                 download = len(parts) >= 6 and parts[2:4] == ['releases', 'download']
                 if download or (len(parts) == 6 and parts[2:5] == ['releases', 'latest', 'download']):
                     # Follow moving channels like "twilight". A versioned download
                     # or a wildcard should continue to track future releases.
-                    tag = unquote('/'.join(parts[4:-1])) if download else ''
-                    if tag == 'latest' or re.search(r'[*?]|(?:^|[-_/])v?\d|\d+\.\d+', tag, re.I):
-                        tag = ''
+                    suggested_tag = unquote('/'.join(parts[4:-1])) if download else ''
+                    if suggested_tag == 'latest' or re.search(r'[*?]|(?:^|[-_/])v?\d|\d+\.\d+', suggested_tag, re.I):
+                        suggested_tag = ''
                     if self.repo_filename_row and not repo_filename:
-                        repo_filename = unquote(parts[-1])
+                        repo_filename = unquote(parts[-1]).strip()
                         self.repo_filename_row.set_text(repo_filename)
                 elif len(parts) >= 5 and parts[2:4] == ['releases', 'tag']:
-                    tag = unquote('/'.join(parts[4:]))
-                if self.release_tag_row:
-                    self.release_tag_row.set_text(tag)
+                    suggested_tag = unquote('/'.join(parts[4:]))
+                if not tag and suggested_tag:
+                    tag = suggested_tag
+                    if self.release_tag_row:
+                        self.release_tag_row.set_text(tag)
                 repo = '/'.join(parts[:2]).removesuffix('.git')
                 self.repo_url_row.set_text(repo)
 
@@ -379,5 +384,7 @@ class GithubUpdater(UpdateManager):
         return config
 
     def validate_config(self, config):
-        if not re.fullmatch(r'[\w-]+/[\w.-]+', config.get('repo', '')):
+        if not re.fullmatch(r'[\w-]+/[\w.-]+', config.get('repo') or ''):
             raise ValueError(_('Enter owner/repository or a GitHub repository URL'))
+        if not (config.get('repo_filename') or '').strip():
+            raise ValueError(_('Enter a release file name or pattern, such as Tool-*.AppImage'))

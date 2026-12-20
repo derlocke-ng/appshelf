@@ -185,6 +185,6 @@ class FTPUpdater(UpdateManager):
     
     def validate_config(self, config):
         if not config.get('url', '').startswith('ftp://'):
-            raise Exception(f'Invalid {self.name} url')
+            raise ValueError(f'Invalid {self.name} url')
 
 

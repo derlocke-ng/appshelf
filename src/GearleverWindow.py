@@ -94,12 +94,14 @@ class GearleverWindow(Adw.Window):
 
         self.installed_apps_list = InstalledAppsList(self.update_queue)
         self.app_details.connect('update-invalidated', lambda _, path: self.installed_apps_list.invalidate(path))
+        self.app_details.connect('update-checked', self.installed_apps_list.on_details_checked)
         self.installed_apps_list.refresh_list()
         self.installed_apps_list.connect('update-all', self.on_update_all_event)
 
         self.multi_install = MultiInstall()
         self.multi_install.connect('show-details', self.on_multi_install_show_details)
-        self.multi_install.connect('go-back', self.on_left_button_clicked)
+        self.multi_install.connect('go-back', self.on_batch_success)
+        self.multi_install.connect('installation-ended', self.on_batch_ended)
 
         self.multi_update = MultiUpdate(self.update_queue)
 
@@ -162,6 +164,10 @@ class GearleverWindow(Adw.Window):
         return self.on_selected_local_file([Gio.File.new_for_path(path)], downloaded=True)
 
     def on_selected_local_file(self, files: list[Gio.File], downloaded=False) -> bool:
+        if self.multi_install.installing or self.app_details.installing:
+            self.toast_overlay.add_toast(Adw.Toast(title=_('Finish the current installation before adding more apps.')))
+            return False
+        self.selected_files_count = len(files)
         if files:
             self.container_stack.set_transition_type(
                 Adw.LeafletTransitionType.UNDER if self.from_file else Adw.LeafletTransitionType.OVER
@@ -199,8 +205,24 @@ class GearleverWindow(Adw.Window):
         return False
 
     def on_multi_install_show_details(self, source: MultiInstall, el: AppImageListElement):
-        file = Gio.File.new_for_path(el.file_path)
-        self.on_selected_local_file([file])
+        # Keep the original row's installation state when adding just one file.
+        self.app_details.set_app_list_element(el)
+        self.container_stack.set_visible_child(self.app_details)
+
+    def on_batch_success(self, batch, success):
+        if self.get_visible() and self.container_stack.get_visible_child() is batch:
+            self.on_show_installed_list()
+
+    def on_batch_ended(self, batch):
+        self.open_url_button.set_sensitive(not self.app_details.installing)
+        if not self.get_visible():
+            utils.send_notification(Gio.Notification.new(batch.summary))
+            if not self.update_queue.busy and not self.app_details.installing:
+                self.close()
+        elif self.container_stack.get_visible_child() is not batch:
+            self.toast_overlay.add_toast(Adw.Toast(title=batch.summary))
+            if self.container_stack.get_visible_child() is self.app_lists_stack:
+                self.installed_apps_list.refresh_list()
 
     def on_show_installed_list(self, source: Gtk.Widget=None, data=None):
         self.container_stack.set_transition_type(Adw.LeafletTransitionType.OVER)
@@ -214,6 +236,7 @@ class GearleverWindow(Adw.Window):
 
             if container_visible == self.app_details:
                 if self.selected_files_count > 1:
+                    self.multi_install.refresh_selection(self.app_details.app_list_element, self.app_details.installing)
                     self.container_stack.set_visible_child(self.multi_install)
 
                 else:
@@ -256,11 +279,12 @@ class GearleverWindow(Adw.Window):
             self.left_button.set_child(self.open_appimage_button_child)
 
         if in_apps_list:
+            self.multi_install.cancel_loading()
             self.app_details.app_list_element = None
             self.app_details.update_manager = None
             if not self.app_details.installing:
                 self.url_import.cleanup()
-            self.open_url_button.set_sensitive(not self.app_details.installing)
+            self.open_url_button.set_sensitive(not self.app_details.installing and not self.multi_install.installing)
             self.installed_apps_list.refresh_list()
 
 
@@ -273,6 +297,8 @@ class GearleverWindow(Adw.Window):
         return False
 
     def on_drop_enter(self, widget, x, y):
+        if self.multi_install.installing or self.app_details.installing:
+            return Gdk.DragAction(0)
         self.container_stack.set_transition_type(Adw.LeafletTransitionType.UNDER)
         self.visible_before_dragdrop_start = self.container_stack.get_visible_child()
         self.container_stack.set_visible_child(self.drag_drop_ui)
@@ -297,8 +323,10 @@ class GearleverWindow(Adw.Window):
 
     def on_installation_ended(self, widget, el):
         self.url_import.cleanup()
-        self.open_url_button.set_sensitive(True)
-        if not self.get_visible() and not self.update_queue.busy:
+        if self.container_stack.get_visible_child() is self.multi_install:
+            self.multi_install.refresh_selection(el)
+        self.open_url_button.set_sensitive(not self.multi_install.installing)
+        if not self.get_visible() and not self.update_queue.busy and not self.multi_install.installing:
             self.close()
         elif self.container_stack.get_visible_child() is self.app_lists_stack:
             self.installed_apps_list.refresh_list()
@@ -306,7 +334,7 @@ class GearleverWindow(Adw.Window):
     def on_updates_finished(self, queue):
         if not self.get_visible():
             utils.send_notification(Gio.Notification.new(queue.summary))
-            if not self.app_details.installing:
+            if not self.app_details.installing and not self.multi_install.installing:
                 self.close()
         elif self.container_stack.get_visible_child() is not self.multi_update:
             toast = Adw.Toast(title=queue.summary, button_label=_('Details'), use_markup=False)
@@ -335,7 +363,8 @@ class GearleverWindow(Adw.Window):
 
     def on_close_request(self, widget):
         self.url_import.cancel()
-        if self.update_queue.busy or self.app_details.installing:
+        self.multi_install.cancel_loading()
+        if self.update_queue.busy or self.app_details.installing or self.multi_install.installing:
             # Keep the application and its temporary files alive until the last
             # job finishes. Activating AppShelf again presents this same window.
             self.set_visible(False)

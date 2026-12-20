@@ -1,4 +1,5 @@
 import threading
+from functools import partial
 
 import gi
 
@@ -27,7 +28,7 @@ def _async_keepalive(func):
 # Used as a decorator to run things in the main loop, from another thread
 def idle(func):
     def wrapper(*args, **kwargs):
-        GLib.idle_add(func, *args)
+        GLib.idle_add(partial(func, *args, **kwargs))
     return wrapper
 
 

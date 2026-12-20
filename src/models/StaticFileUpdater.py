@@ -6,7 +6,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from gi.repository import Gio
 
-from ..lib.utils import get_file_hash
+from ..lib.utils import get_file_hash, parse_download_url
 from ..lib import json_config
 from ..lib.ini_config import Config
 from ..components.AdwEntryRowDefault import AdwEntryRowDefault
@@ -151,6 +151,5 @@ class StaticFileUpdater(UpdateManager):
             })
 
     def validate_config(self, config):
-        url = config.get('url', '')
-        if (not url.startswith('http://')) and (not url.startswith('https://')):
-            raise Exception('Enter a valid HTTP url')
+        if not parse_download_url(config.get('url') or ''):
+            raise ValueError(_('Enter a valid HTTP or HTTPS link.'))

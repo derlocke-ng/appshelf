@@ -93,10 +93,9 @@ class GearleverApplication(Adw.Application):
         if not files:
             return
 
-        for f in files:
-            if not appimage_provider.can_install_file(f):
-                return
-        
+        if len(files) == 1 and not appimage_provider.can_install_file(files[0]):
+            return
+
         self.do_activate(from_file=True)
         self.win.on_selected_local_file(list(files))
 

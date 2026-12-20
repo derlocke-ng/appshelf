@@ -18,7 +18,7 @@ if ISOLATED:
 
     gi.require_version('Gtk', '4.0')
     gi.require_version('Adw', '1')
-    from gi.repository import Gio, GLib
+    from gi.repository import Gio, GLib, Gtk
 
     gettext.install('gearlever')
     Gio.Resource.load(str(Path.home() / 'gearlever.gresource'))._register()
@@ -30,6 +30,7 @@ if ISOLATED:
     from src.models.Models import InternalError
     from src.models.Settings import Settings
     from src.models.StaticFileUpdater import StaticFileUpdater
+    from src.providers.AppImageProvider import TrashUnavailable
     from src.providers.providers_list import appimage_provider
 
 
@@ -384,6 +385,148 @@ class UpdateTests(unittest.TestCase):
         row = next(r for r in self.apps.installed_apps_list_rows if r._app.name == name)
         self.apps.installed_apps_list.emit('row-activated', row)
         self.wait_for(lambda: self.details.title.get_text() == name, f'{name} details')
+
+    def test_selecting_default_requires_explicit_save_to_remove_source(self):
+        self.prepare_updates()
+        self.open_details('Alpha')
+        self.wait_for(self.details.update_action_button.is_sensitive, 'first check')
+        app = self.details.app_list_element
+        selector = self.details.update_url_source
+        initial = selector.get_selected()
+        saved = dict(Config.get_app_update_config(app))
+        selector.set_selected(0)
+        self.assertEqual(dict(Config.get_app_update_config(app)), saved)
+        self.assertTrue(self.details.update_url_save_btn.is_sensitive())
+        self.assertFalse(self.details.update_action_button.get_visible())
+        selector.set_selected(initial)
+        self.assertEqual(self.details.update_manager.form_row.get_text(), saved['url'])
+        self.assertFalse(self.details.update_url_save_btn.is_sensitive())
+        selector.set_selected(0)
+        self.click(self.details.update_url_save_btn)
+        self.assertNotIn('manager', Config.get_app_update_config(app))
+        self.assertFalse(self.details.update_url_save_btn.is_sensitive())
+        self.assertNotIn(app.file_path, self.apps.available)
+
+    def test_invalid_source_keeps_working_settings_and_hides_stale_update(self):
+        self.prepare_updates()
+        self.open_details('Alpha')
+        self.wait_for(self.details.update_action_button.is_sensitive, 'first check')
+        app = self.details.app_list_element
+        saved = dict(Config.get_app_update_config(app))
+        self.details.update_manager.form_row.set_text('wrong')
+        self.assertFalse(self.details.update_action_button.get_visible())
+        with patch.object(self.details, 'show_update_error_dialog') as alert:
+            self.click(self.details.update_url_save_btn)
+            alert.assert_called_once()
+        self.assertEqual(dict(Config.get_app_update_config(app)), saved)
+        self.assertTrue(self.details.update_url_save_btn.is_sensitive())
+
+    def test_no_match_does_not_hide_other_updates_and_can_recover(self):
+        self.prepare_updates()
+        with patch.object(StaticFileUpdater, 'is_update_available', side_effect=[None, True, True]):
+            self.click(self.apps.updates_btn)
+            self.wait_for(lambda: not self.apps.checking, 'bulk check')
+            self.assertEqual(self.apps.updates_btn.get_label(), self.apps.CHECK_FAILED_LABEL)
+            self.assertEqual([m.el.name for m in self.apps.available.values()], ['Beta'])
+            alpha = next(r for r in self.apps.installed_apps_list_rows if r._app.name == 'Alpha')
+            self.assertIn('Release file not found', alpha.update_version.get_label())
+            self.assertEqual(alpha.get_tooltip_text(), 'Release file not found')
+            self.open_details('Alpha')
+            self.wait_for(self.details.update_action_button.is_sensitive, 'recovered release')
+            self.click(self.win.left_button)
+            self.assertFalse(self.apps.check_failures)
+            self.assertEqual(len(self.apps.available), 2)
+            self.assertTrue(all(not r.get_tooltip_text() for r in self.apps.installed_apps_list_rows))
+
+    def test_dismissing_remove_and_failed_trash_never_assume_deletion(self):
+        self.prepare_updates()
+        self.open_details('Alpha')
+        app = self.details.app_list_element
+        with patch('src.AppDetails.Adw.MessageDialog') as dialog, \
+                patch.object(appimage_provider, 'uninstall') as uninstall:
+            self.click(self.details.primary_action_button)
+            self.wait_for(lambda: dialog.return_value.present.called, 'remove confirmation')
+            prompt = dialog.return_value
+            prompt.set_close_response.assert_called_once_with('cancel')
+            prompt.set_default_response.assert_called_once_with('cancel')
+            _, respond, target, permanent = prompt.connect.call_args.args
+            self.assertIs(target, app)
+            self.assertFalse(permanent)
+            respond(prompt, 'cancel', target, permanent)
+            uninstall.assert_not_called()
+            with self.assertLogs(level='ERROR'):
+                uninstall.side_effect = TrashUnavailable('No trash')
+                respond(prompt, 'remove', target, permanent)
+            self.wait_for(lambda: dialog.call_count == 2, 'permanent deletion confirmation')
+            uninstall.assert_called_once_with(app, force_delete=False)
+            _, respond, target, permanent = prompt.connect.call_args.args
+            self.assertTrue(permanent)
+            respond(prompt, 'cancel', target, permanent)
+            self.assertEqual(uninstall.call_count, 1)
+            self.assertTrue(self.details.primary_action_button.is_sensitive())
+            self.assertTrue(Path(app.file_path).exists())
+            uninstall.side_effect = None
+            respond(prompt, 'remove', target, permanent)
+            uninstall.assert_called_with(app, force_delete=True)
+
+    def test_installing_one_from_a_batch_prevents_overlap_and_duplicate_installs(self):
+        files = [Gio.File.new_for_path(shutil.copy(f'releases/{name}-1.0.AppImage', self.root))
+                 for name in ('Alpha', 'Beta')]
+        self.assertTrue(self.win.on_selected_local_file(files))
+        batch = self.win.multi_install
+        self.wait_for(lambda: not batch.loading, 'batch previews')
+        row = batch.app_list_box_items[0]
+        self.click(row.details_btn)
+        self.wait_for(lambda: self.details.title.get_text() == 'Alpha', 'Alpha preview')
+        install = appimage_provider.install_file
+        resume = threading.Event()
+        self.addCleanup(resume.set)
+
+        def delayed(app):
+            self.assertTrue(resume.wait(10))
+            install(app)
+
+        with patch.object(appimage_provider, 'install_file', side_effect=delayed) as calls:
+            self.click(self.details.primary_action_button)
+            self.click(self.win.left_button)
+            self.assertFalse(batch.install_all_btn.is_sensitive())
+            resume.set()
+            self.wait_for(batch.install_all_btn.is_sensitive, 'first installation')
+            self.assertEqual(row.update_version.get_label(), 'Installed')
+            batch.on_dialog_response(None, 'confirm', Gtk.CheckButton(active=True), batch._batch)
+            self.wait_for(lambda: not batch.installing, 'remaining installation')
+            self.assertEqual([call.args[0].name for call in calls.call_args_list], ['Alpha', 'Beta'])
+        self.assertEqual(self.versions(), {'Alpha': '1.0', 'Beta': '1.0'})
+
+    def test_batch_continues_after_close_without_using_real_apps(self):
+        files = [Gio.File.new_for_path(shutil.copy(f'releases/{name}-1.0.AppImage', self.root))
+                 for name in ('Alpha', 'Beta')]
+        self.assertTrue(self.win.on_selected_local_file(files))
+        batch = self.win.multi_install
+        self.wait_for(lambda: not batch.loading, 'batch previews')
+        install = appimage_provider.install_file
+        started = threading.Event()
+        resume = threading.Event()
+        self.addCleanup(resume.set)
+
+        def delayed(app):
+            started.set()
+            self.assertTrue(resume.wait(10))
+            install(app)
+
+        with patch.object(appimage_provider, 'install_file', side_effect=delayed), \
+                patch('src.lib.utils.send_notification') as notify:
+            batch.on_dialog_response(None, 'confirm', Gtk.CheckButton(active=True), batch._batch)
+            self.wait_for(started.is_set, 'batch launch')
+            self.click(self.win.left_button)
+            self.assertFalse(self.win.open_url_button.is_sensitive())
+            self.win.close()
+            self.assertFalse(self.win.get_visible())
+            self.assertIn(self.win, self.app.get_windows())
+            resume.set()
+            self.wait_for(lambda: self.win not in self.app.get_windows(), 'batch completion')
+            notify.assert_called_once()
+        self.assertEqual(self.versions(), {'Alpha': '1.0', 'Beta': '1.0'})
 
     def test_rate_limit_shows_retry_time_without_hiding_other_updates(self):
         self.prepare_updates()

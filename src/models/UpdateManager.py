@@ -1,4 +1,5 @@
 import atexit
+import configparser
 import os
 import platform
 import re
@@ -167,7 +168,12 @@ class UpdateManager(ABC):
         pass
 
     def get_config(self):
-        return Config.get_app_update_config(self.el)
+        saved = Config.get_app_update_config(self.el)
+        if saved.get('manager') and saved['manager'] != self.name:
+            # Switching providers must not prefill a new form with unrelated
+            # fields (for example a static HTTPS link in an FTP form).
+            return configparser.ConfigParser(interpolation=None)['DEFAULT']
+        return saved
     
     def validate_config(self, config: dict):
         """Validates the configuration or raises an exception"""

@@ -13,7 +13,7 @@ gettext.install('gearlever')
 from src.BackgroudUpdatesFetcher import BackgroudUpdatesFetcher
 from src.Cli import Cli
 from src.models.UpdateManagerChecker import UpdateManagerChecker
-from src.providers.AppImageProvider import AppImageUpdateLogic
+from src.providers.AppImageProvider import AppImageUpdateLogic, TrashUnavailable
 
 
 class TestUpdateCommands(unittest.TestCase):
@@ -33,6 +33,24 @@ class TestUpdateCommands(unittest.TestCase):
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
         self.errors = self.enterContext(redirect_stderr(io.StringIO()))
 
+    def test_unset_update_source_does_not_require_a_manager(self):
+        with patch.object(Cli, '_get_file_from_args'), patch('src.Cli.Config') as config, \
+                self.assertRaises(SystemExit) as result:
+            Cli.set_update_source(['appshelf', '--set-update-source', '/First.AppImage', '--unset'])
+        self.assertEqual(result.exception.code, 0)
+        config.delete_app_update_config.assert_called_once_with(self.provider.create_list_element_from_file.return_value)
+        config.set_app_update_config.assert_not_called()
+
+    def test_invalid_update_source_keeps_previous_settings(self):
+        with patch.object(Cli, '_get_file_from_args'), patch('src.Cli.Config') as config, \
+                self.assertRaises(SystemExit) as result:
+            Cli.set_update_source(['appshelf', '--set-update-source', '/First.AppImage',
+                                   '--manager', 'StaticFileUpdater', 'url=https://'])
+        self.assertEqual(result.exception.code, 1)
+        self.assertIn('valid HTTP', self.errors.getvalue())
+        config.delete_app_update_config.assert_not_called()
+        config.set_app_update_config.assert_not_called()
+
     def test_remove_all_skips_external_and_missing_apps(self):
         first, external, missing = [manager.el for manager in self.managers]
         external.external_folder = True
@@ -49,6 +67,26 @@ class TestUpdateCommands(unittest.TestCase):
         self.assertEqual(result.exception.code, 1)
         self.assertIn('outside the default', self.errors.getvalue())
         self.provider.uninstall.assert_not_called()
+
+    def test_remove_with_yes_never_retries_with_permanent_deletion(self):
+        app = self.managers[0].el
+        with self.assertLogs(level='ERROR'):
+            self.provider.uninstall.side_effect = TrashUnavailable('Could not move the AppImage to the trash.')
+        with patch.object(Cli, '_get_file_from_args') as get_file, self.assertRaises(SystemExit) as result:
+            get_file.return_value.get_path.return_value = app.file_path
+            Cli.remove(['appshelf', '--remove', app.file_path, '--yes'])
+        self.assertEqual(result.exception.code, 1)
+        self.provider.uninstall.assert_called_once_with(app, force_delete=False)
+        self.assertIn('--delete', self.errors.getvalue())
+        self.assertIn(app.file_path, self.errors.getvalue())
+        self.assertEqual(self.output.getvalue(), '')
+
+    def test_remove_with_explicit_delete_skips_trash(self):
+        app = self.managers[0].el
+        with patch.object(Cli, '_get_file_from_args') as get_file:
+            get_file.return_value.get_path.return_value = app.file_path
+            Cli.remove(['appshelf', '--remove', app.file_path, '--yes', '--delete'])
+        self.provider.uninstall.assert_called_once_with(app, force_delete=True)
 
     def integrate(self, name, *flags):
         candidate = SimpleNamespace(name=name, file_path='/new.AppImage', update_logic=None, updating_from=None)
@@ -138,6 +176,27 @@ class TestUpdateCommands(unittest.TestCase):
         self.assertIn('download failed', self.errors.getvalue())
         self.assertIn('Third.AppImage updated successfully', self.output.getvalue())
 
+    def test_bulk_update_reports_missing_release_and_updates_other_apps(self):
+        first, second, third = self.managers
+        first.is_update_available.return_value = None
+        second.is_update_available.return_value = False
+        with self.assertRaises(SystemExit) as result:
+            Cli.update(['appshelf', '--update', '--all', '--yes'])
+        self.assertEqual(result.exception.code, 1)
+        self.assertIn('No matching release file found for /First.AppImage', self.errors.getvalue())
+        self.assertNotIn('Second.AppImage', self.errors.getvalue())
+        self.provider.update_from_url.assert_called_once()
+        self.assertIs(self.provider.update_from_url.call_args.args[0], third)
+        self.assertIn('Third.AppImage updated successfully', self.output.getvalue())
+
+    def test_missing_release_is_not_reported_as_up_to_date(self):
+        self.check.side_effect = [self.managers[0], self.managers[1], None]
+        self.managers[0].is_update_available.return_value = None
+        self.managers[1].is_update_available.return_value = False
+        Cli.list_updates(['appshelf', '--list-updates'])
+        self.assertNotIn('No updates available', self.output.getvalue())
+        self.assertEqual(self.errors.getvalue().strip(), 'No matching release file found for /First.AppImage')
+
     def test_cancelled_and_running_apps_are_not_reported_as_updated(self):
         self.provider.is_app_running.side_effect = [True, False, False]
         self.provider.update_from_url.side_effect = [None, self.managers[2].el]
@@ -154,6 +213,13 @@ class TestUpdateCommands(unittest.TestCase):
         self.assertEqual(data['schema_version'], 1)
         self.assertEqual([app['name'] for app in data['updates']], ['Second', 'Third'])
         self.assertIn('bad source', self.errors.getvalue())
+
+    def test_missing_release_diagnostic_stays_out_of_json(self):
+        self.managers[1].is_update_available.return_value = None
+        Cli.list_updates(['appshelf', '--list-updates', '--json'])
+        updates = json.loads(self.output.getvalue())['updates']
+        self.assertEqual([app['name'] for app in updates], ['First', 'Third'])
+        self.assertIn('No matching release file found for /Second.AppImage', self.errors.getvalue())
 
     def test_background_check_continues_after_invalid_source(self):
         self.check.side_effect = [ValueError('bad source'), *self.managers[1:]]

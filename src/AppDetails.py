@@ -13,7 +13,7 @@ from .models.Models import InternalError
 from .models.UpdateManager import UpdateManager
 from .models.UpdateManagerChecker import UpdateManagerChecker
 from .models.AppListElement import InstalledStatus
-from .providers.AppImageProvider import AppImageListElement, AppImageUpdateLogic
+from .providers.AppImageProvider import AppImageListElement, AppImageUpdateLogic, TrashUnavailable
 from .providers.providers_list import appimage_provider
 from .lib.async_utils import _async, idle, debounce
 from .lib.utils import url_is_valid, get_application_window, show_message_dialog, gnu_naturalsize
@@ -28,6 +28,7 @@ class AppDetails(Gtk.ScrolledWindow):
         "uninstalled-app": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
         "installation-ended": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
         "update-invalidated": (GObject.SIGNAL_RUN_FIRST, GObject.TYPE_NONE, (object, )),
+        "update-checked": (GObject.SignalFlags.RUN_FIRST, None, (object, object, object)),
     }
 
     UPDATE_BTN_LABEL = _('Update')
@@ -353,6 +354,8 @@ class AppDetails(Gtk.ScrolledWindow):
     @idle
     def on_installation_ended(self, el, error):
         self.installing = None
+        if error and el.installed_status is InstalledStatus.INSTALLING:
+            el.set_installed_status(InstalledStatus.ERROR)
         if el is self.app_list_element:
             if error:
                 self.load_failed(el, error)
@@ -377,7 +380,7 @@ class AppDetails(Gtk.ScrolledWindow):
 
     def on_primary_action_button_clicked(self, button: Optional[Gtk.Button] = None):
         if self.app_list_element.installed_status == InstalledStatus.INSTALLED:
-            self.show_remove_confirm_dialog()
+            self.show_remove_confirm_dialog(self.app_list_element)
         elif self.app_list_element.installed_status == InstalledStatus.NOT_INSTALLED:
             if self.provider.is_updatable(self.app_list_element) and not self.app_list_element.update_logic:
                 confirm_modal = AppDetailsConflictModal(app_name=self.app_list_element.name)
@@ -437,12 +440,23 @@ class AppDetails(Gtk.ScrolledWindow):
                 except Exception as e:
                     logging.error(str(e))
 
-    def on_remove_app_clicked(self, dialog, response: str):
-        if response == 'remove':
-            self.app_list_element.set_installed_status(InstalledStatus.UNINSTALLING)
+    def on_remove_app_clicked(self, dialog, response, el, permanent):
+        if (response != 'remove' or el is not self.app_list_element
+                or el.installed_status is not InstalledStatus.INSTALLED or self.queue.active_job(el.file_path)):
+            return
+        el.set_installed_status(InstalledStatus.UNINSTALLING)
+        self.update_installation_status()
+        try:
+            self.provider.uninstall(el, force_delete=permanent)
+        except TrashUnavailable:
+            el.set_installed_status(InstalledStatus.INSTALLED)
             self.update_installation_status()
-
-            self.provider.uninstall(self.app_list_element)
+            self.show_remove_confirm_dialog(el, permanent=True)
+        except Exception as error:
+            el.set_installed_status(InstalledStatus.INSTALLED)
+            self.update_installation_status()
+            self.handle_exception(error)
+        else:
             self.emit('uninstalled-app', self)
 
     def update_action_button_clicked(self, button):
@@ -482,18 +496,22 @@ class AppDetails(Gtk.ScrolledWindow):
         dialog.present()
 
     @idle
-    def show_remove_confirm_dialog(self):
+    def show_remove_confirm_dialog(self, el, permanent=False):
+        if el is not self.app_list_element:
+            return
         dialog = Adw.MessageDialog(
             transient_for=get_application_window(),
-            heading=_('Do you really want to remove this app?'),
+            heading=_('Permanently delete this AppImage?') if permanent else _('Move this AppImage to the trash?'),
+            body=(_('The trash is unavailable. Deleting the file cannot be undone.') + '\n\n' if permanent else '')
+                 + el.file_path,
         )
 
         dialog.add_response('cancel', _('Cancel'))
-        dialog.add_response('remove', _('Remove'))
+        dialog.add_response('remove', _('Delete permanently') if permanent else _('Move to trash'))
         dialog.set_response_appearance('remove', Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_close_response('cancel')
-        dialog.set_close_response('remove')
-        dialog.connect('response', self.on_remove_app_clicked)
+        dialog.set_default_response('cancel')
+        dialog.connect('response', self.on_remove_app_clicked, el, permanent)
 
         dialog.present()
 
@@ -635,9 +653,7 @@ class AppDetails(Gtk.ScrolledWindow):
             return
 
         manager.el.is_updatable_from_url = available
-        if not available and error is None:
-            # A newer check can supersede an earlier Update all result.
-            self.emit('update-invalidated', manager.el.file_path)
+        self.emit('update-checked', manager, available, error)
         if isinstance(error, GithubRateLimitError):
             label = str(error)
         elif error:
@@ -653,38 +669,34 @@ class AppDetails(Gtk.ScrolledWindow):
         self.update_action_button.set_label(label)
         self.update_action_button.set_sensitive(bool(available))
 
-    def set_update_information(self, manager: Optional[UpdateManager]=None):
+    def set_update_information(self):
         job = self.queue.active_job(self.app_list_element.file_path)
         if job:
             self.show_update_job(job)
             return
 
+        self.check_id = None
         self.update_action_button.set_visible(False)
-        if manager:
-            self.update_manager = manager
-        else:
-            manager_label = self.update_url_source.get_model().get_string(
-                self.update_url_source.get_selected())
-            
-            selected_model = None
-            for m in UpdateManagerChecker.get_models():
-                if m.label == manager_label:
-                    selected_model = m
-                    break
-
-            if selected_model:
-                self.update_manager = selected_model(el=self.app_list_element, embedded=False)
-            else:
-                if Config.get_app_update_config(self.app_list_element).get('manager'):
-                    Config.delete_app_update_config(self.app_list_element)
-                    self.emit('update-invalidated', self.app_list_element.file_path)
-
-                self.update_manager = UpdateManagerChecker.check_url_for_app(el=self.app_list_element)
-
+        self.update_manager = None
+        self.on_app_update_url_reset(self.update_url_save_btn)
+        self.update_url_save_btn.set_sensitive(False)
         for r in self.update_url_form_rows:
-            self.update_url_group.remove(r)   
-
+            self.update_url_group.remove(r)
         self.update_url_form_rows = []
+        self.update_url_group.set_description(self.UPDATE_INFO_NOT_EMBEDDED)
+
+        selected = self.update_url_source.get_selected()
+        saved = Config.get_app_update_config(self.app_list_element).get('manager')
+        if selected:
+            model = UpdateManagerChecker.get_models()[selected - 1]
+            self.update_manager = model(el=self.app_list_element, embedded=False)
+        elif saved:
+            # Browsing the selector must never erase the current update source.
+            self.update_url_group.set_description(_('Save to remove the custom source and use the app’s default.'))
+            self.update_url_save_btn.set_sensitive(True)
+            return
+        else:
+            self.update_manager = UpdateManagerChecker.check_url_for_app(el=self.app_list_element)
 
         if self.update_manager:
             rows = self.update_manager.load_form_rows()
@@ -707,38 +719,29 @@ class AppDetails(Gtk.ScrolledWindow):
             self.update_url_save_btn.set_sensitive(False)
             # A newly selected provider has no saved settings yet. Checking
             # it with the previous provider's fields can give a false result.
-            if self.update_manager.embedded or self.update_manager.name == Config.get_app_update_config(
-                    self.app_list_element).get('manager'):
+            if self.update_manager.embedded or self.update_manager.name == saved:
                 self.check_updates()
 
     def on_update_form_rows_change(self, *args):
+        self.check_id = None
+        self.update_action_button.set_visible(False)
+        self.on_app_update_url_reset(self.update_url_save_btn)
         self.update_url_save_btn.set_sensitive(True)
-
-    @idle
-    def on_app_update_url_success(self):
-        self.update_url_save_btn.set_sensitive(False)
-        self.update_url_save_btn.add_css_class('success')
-        self.update_url_save_btn.set_label(self.BTN_SAVED)
-
-    @idle
-    def on_app_update_url_error(self):
-        self.update_url_save_btn.set_sensitive(False)
-        self.update_url_save_btn.add_css_class('error')
-        self.update_url_save_btn.set_label(self.UPDATE_BTN_ERROR)
 
     def on_app_update_url_reset(self, button):
-        if button is not self.update_url_save_btn:
+        if button is not self.update_url_save_btn or not button.has_css_class('success'):
             return
-        self.update_url_save_btn.set_sensitive(True)
-        self.update_url_save_btn.remove_css_class('error')
-        self.update_url_save_btn.remove_css_class('success')
-        self.update_url_save_btn.set_child(
-            Adw.ButtonContent(
-            icon_name='gearlever-check-plain-symbolic',
-            label=_(self.BTN_SAVE),
-        ))
+        button.remove_css_class('success')
+        button.set_child(Adw.ButtonContent(icon_name='gearlever-check-plain-symbolic', label=self.BTN_SAVE))
 
     def on_app_update_url_apply(self, button):
+        if button is not self.update_url_save_btn or not button.is_sensitive():
+            return
+        if self.update_url_source.get_selected() == 0:
+            Config.delete_app_update_config(self.app_list_element)
+            self.emit('update-invalidated', self.app_list_element.file_path)
+            self.set_update_information()
+            return
         manager = self.update_manager
         if not manager:
             return
@@ -754,7 +757,9 @@ class AppDetails(Gtk.ScrolledWindow):
             Config.set_app_update_config(manager.el, manager, form_config)
             self.emit('update-invalidated', manager.el.file_path)
 
-        self.on_app_update_url_success()
+        button.set_sensitive(False)
+        button.add_css_class('success')
+        button.set_label(self.BTN_SAVED)
         self.check_updates()
         GLib.timeout_add_seconds(2, self.on_app_update_url_reset, button)
 
@@ -914,7 +919,7 @@ class AppDetails(Gtk.ScrolledWindow):
             label=_(self.BTN_SAVE),
         )
 
-        self.update_url_save_btn = Gtk.Button(child=save_btn_content, sensitive=True,
+        self.update_url_save_btn = Gtk.Button(child=save_btn_content, sensitive=False,
                                         css_classes=['suggested-action'])
 
         self.update_url_save_btn.connect('clicked', self.on_app_update_url_apply)

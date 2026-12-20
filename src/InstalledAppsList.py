@@ -1,4 +1,5 @@
 from gi.repository import Gtk, Adw, GObject
+from dataclasses import dataclass
 from typing import List
 
 import logging
@@ -18,6 +19,13 @@ from .models.GithubUpdater import GithubRateLimitError
 from .models.UpdateManagerChecker import UpdateManagerChecker
 from .models.Settings import Settings
 from .UpdateQueue import UpdateQueue
+
+
+@dataclass(frozen=True)
+class _CheckFailure:
+    el: AppImageListElement
+    message: str
+    rate_limited: bool = False
 
 
 class InstalledAppsList(Gtk.ScrolledWindow):
@@ -42,6 +50,7 @@ class InstalledAppsList(Gtk.ScrolledWindow):
 
         self.queue = queue
         self.available = {}
+        self.check_failures = {}
         self.checking = False
         self.invalidated = set()
         queue.connect('changed', self.on_job_changed)
@@ -139,11 +148,22 @@ class InstalledAppsList(Gtk.ScrolledWindow):
         self.installed_apps_list.invalidate_sort()
 
         # Keep the last check across navigation, but discard removed/replaced apps.
-        self.available = {
-            app.file_path: manager for app in installed
-            if (manager := self.available.get(app.file_path))
-            and (app.version, app.size) == (manager.el.version, manager.el.size)
-        }
+        self.apply_check_results(self.available, self.check_failures)
+
+    def apply_check_results(self, available, failures):
+        def current(results):
+            filtered = {}
+            for row in self.installed_apps_list_rows:
+                app = row._app
+                result = results.get(app.file_path)
+                if not result:
+                    continue
+                if (app.version, app.size) == (result.el.version, result.el.size):
+                    filtered[app.file_path] = result
+            return filtered
+
+        self.available = current(available)
+        self.check_failures = current(failures)
         for row in self.installed_apps_list_rows:
             self.update_row(row)
         self.update_buttons()
@@ -151,11 +171,15 @@ class InstalledAppsList(Gtk.ScrolledWindow):
     def update_row(self, row):
         path = row._app.file_path
         job = self.queue.active_job(path)
+        failure = self.check_failures.get(path)
+        row.set_tooltip_text(failure.message if failure and not job else None)
         row.update_available_btn.set_visible(not job and path in self.available)
         if job:
             row.update_version.set_label(job.label)
         else:
             row.set_update_version(row._app.version, row._app.size)
+            if failure:
+                row.update_version.set_label(f'{row.update_version.get_label()} · {failure.message}')
 
     def update_buttons(self):
         busy = self.queue.busy
@@ -166,6 +190,11 @@ class InstalledAppsList(Gtk.ScrolledWindow):
         self.update_all_btn.set_sensitive(busy or not self.checking)
         if self.checking:
             self.updates_btn.set_label(self.CHECKING_FOR_UPDATES_LABEL)
+        elif self.check_failures and not busy:
+            label = next((error.message for error in self.check_failures.values() if error.rate_limited),
+                         self.CHECK_FAILED_LABEL)
+            self.updates_btn.set_label(label)
+            self.updates_btn.set_tooltip_text(self.CHECK_FOR_UPDATES_LABEL)
         elif self.available or busy:
             self.updates_btn.set_icon_name('gl-arrow-circular-top-right')
             self.updates_btn.set_tooltip_text(self.CHECK_FOR_UPDATES_LABEL)
@@ -176,6 +205,20 @@ class InstalledAppsList(Gtk.ScrolledWindow):
         if self.checking:
             self.invalidated.add(path)
         self.available.pop(path, None)
+        self.check_failures.pop(path, None)
+
+    def on_details_checked(self, details, manager, result, error):
+        # A newer result in the details view supersedes the last bulk check.
+        app = manager.el
+        self.invalidate(app.file_path)
+        if isinstance(error, GithubRateLimitError):
+            self.check_failures[app.file_path] = _CheckFailure(app, str(error), rate_limited=True)
+        elif error:
+            self.check_failures[app.file_path] = _CheckFailure(app, _('Update check failed'))
+        elif result is None:
+            self.check_failures[app.file_path] = _CheckFailure(app, _('Release file not found'))
+        elif result:
+            self.available[app.file_path] = manager
 
     def on_job_changed(self, queue, job):
         path = job.app.file_path
@@ -201,35 +244,36 @@ class InstalledAppsList(Gtk.ScrolledWindow):
     @_async
     def fetch_updates(self, apps):
         available = {}
-        error_label = None
+        failures = {}
         for app in apps:
             try:
                 manager = UpdateManagerChecker.check_url_for_app(app)
-                if manager and manager.is_update_available():
+                if not manager:
+                    continue
+                result = manager.is_update_available()
+                if result is None:
+                    failures[app.file_path] = _CheckFailure(app, _('Release file not found'))
+                elif result:
                     available[app.file_path] = manager
             except GithubRateLimitError as error:
-                error_label = str(error)
+                failures[app.file_path] = _CheckFailure(app, str(error), rate_limited=True)
             except Exception:
                 logging.exception('Could not check for updates to %s', app.name)
-                error_label = error_label or self.CHECK_FAILED_LABEL
+                failures[app.file_path] = _CheckFailure(app, _('Update check failed'))
 
-        self.complete_updates_fetch(available, error_label)
+        self.complete_updates_fetch(available, failures)
 
     @idle
-    def complete_updates_fetch(self, available, error_label):
+    def complete_updates_fetch(self, available, failures):
         self.checking = False
-        self.available.clear()
-        for row in self.installed_apps_list_rows:
-            path = row._app.file_path
-            if path in available and path not in self.invalidated:
-                self.available[path] = available[path]
-            self.update_row(row)
-
-        self.update_buttons()
-        if error_label:
-            self.updates_btn.set_label(error_label)
-            self.updates_btn.set_tooltip_text(self.CHECK_FOR_UPDATES_LABEL)
-        elif not self.queue.busy and not self.available:
+        for path in self.invalidated:
+            for new, current in ((available, self.available), (failures, self.check_failures)):
+                new.pop(path, None)
+                if path in current:
+                    new[path] = current[path]
+        self.invalidated.clear()
+        self.apply_check_results(available, failures)
+        if not self.queue.busy and not self.available and not self.check_failures:
             self.updates_btn.set_label(self.NO_UPDATES_FOUND_LABEL)
 
     def trigger_filter_list(self, widget):

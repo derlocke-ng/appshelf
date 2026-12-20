@@ -7,12 +7,27 @@ import logging
 import shlex
 import gi
 import hashlib
+from urllib.parse import urlsplit
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 
 from .async_utils import idle
 from gi.repository import Gtk, Gio, Adw, Gdk, GLib, GdkPixbuf  # noqa
+
+
+def parse_download_url(text: str) -> str | None:
+    url = text.strip()
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme in ('http', 'https') and parts.hostname and
+                parts.username is None and parts.port != 0 and
+                not any(c.isspace() or c == '\\' for c in url)):
+            return parts._replace(fragment='').geturl()
+    except ValueError:
+        # urlsplit and .port reject malformed IPv6 addresses and ports.
+        pass
+    return None
 
 
 def key_in_dict(_dict: dict, key_lookup: str, separator='.'):
