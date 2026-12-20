@@ -1,0 +1,95 @@
+name: Build and release AppShelf
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version and release notes
+        id: version
+        shell: python
+        run: |
+          import os, re
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          version = re.search(r"version:\s*'(\d+\.\d+\.\d+)'", Path("meson.build").read_text())[1]
+          release = ElementTree.parse("data/io.github.derlocke_ng.AppShelf.metainfo.xml.in").find("releases/release")
+          if release.get("version") != version:
+              raise SystemExit("The latest AppStream release must match meson.build")
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != "v" + version:
+              raise SystemExit("The tag must match v" + version)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"version={version}", file=out)
+              print("prerelease=" + str(release.get("type") == "development").lower(), file=out)
+
+      - name: Install Flatpak Builder and GNOME 50
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder squashfs-tools dbus-daemon
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive --no-related flathub org.gnome.Platform//50 org.gnome.Sdk//50
+
+      - name: Build and checksum the Flatpak
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/source"
+          git archive HEAD | tar -xf - -C "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP"
+          flatpak-builder --user --disable-rofiles-fuse --default-branch=stable --repo=repo \
+            build source/io.github.derlocke_ng.AppShelf.json
+          bundle="appshelf-$VERSION-x86_64.flatpak"
+          flatpak build-bundle repo "$bundle" io.github.derlocke_ng.AppShelf stable
+          sha256sum "$bundle" > "$bundle.sha256"
+          flatpak install --user --noninteractive --bundle "./$bundle"
+
+      - name: Run isolated update and import tests
+        run: dbus-run-session -- tests/run-ui-tests.sh
+
+      - name: Upload the tested Flatpak
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AppShelf-x86_64
+          path: |
+            ${{ runner.temp }}/appshelf-*.flatpak
+            ${{ runner.temp }}/appshelf-*.flatpak.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: AppShelf-x86_64
+      - name: Publish the tested bundle for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          sha256sum --check appshelf-*.flatpak.sha256
+          gh release create "$GITHUB_REF_NAME" appshelf-*.flatpak appshelf-*.flatpak.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "AppShelf $GITHUB_REF_NAME" \
+            --prerelease="$PRERELEASE" --generate-notes

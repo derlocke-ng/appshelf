@@ -29,7 +29,13 @@ AppShelf reads embedded update information when available. You can also configur
 
 AppShelf reuses GitHub release information for ten minutes while open. If GitHub limits requests, AppShelf shows when you can try again. Other update sources still work.
 
-## Build the development preview
+## Get AppShelf
+
+The [build workflow](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml) builds and tests an x86-64 Flatpak on pushes to `main` and pull requests. Choose a successful run on `main` and download the AppShelf artifact for a test build. The archive includes the Flatpak and a SHA-256 checksum.
+
+[GitHub releases](https://github.com/derlocke-ng/appshelf/releases) are published only when a maintainer pushes a matching version tag such as `v0.1.1`. Versions marked as development in the app metadata are published as pre-releases.
+
+## Build from source
 
 AppShelf uses Python, GTK 4 and libadwaita. Install Git, Flatpak and Flatpak Builder, then install the GNOME 50 runtime and SDK. The commands below assume Flathub is configured.
 
@@ -49,9 +55,13 @@ The included manifest is for local development. AppShelf has its own Flatpak ID,
 
 Run [the isolated test suite](tests/README.md) with `tests/run-ui-tests.sh`. It uses temporary AppImages, a private display and a local HTTP server.
 
+## Support AppShelf
+
+[Support derlocke-ng on PayPal](https://paypal.me/derlockeNG)
+
 ## Credits and license
 
-AppShelf builds on [Gear Lever 4.6.2](https://github.com/mijorus/gearlever/tree/4.6.2). Thank you to [Lorenzo Paderi (mijorus)](https://github.com/mijorus), the developers, translators, designers and testers who made Gear Lever possible. The original Git history, copyright notices and translator credits are preserved. You can [support Lorenzo’s work on Gear Lever](https://ko-fi.com/mijorus).
+AppShelf builds on [Gear Lever 4.6.2](https://github.com/mijorus/gearlever/tree/4.6.2). Thank you to [Lorenzo Paderi (mijorus)](https://github.com/mijorus), the developers, translators, designers and testers who made Gear Lever possible. The original Git history, copyright notices and translator credits are preserved.
 
 [derlocke-ng](https://github.com/derlocke-ng) maintains this fork independently. The [GNU General Public License, version 3 or later](COPYING) applies to AppShelf and its changes to Gear Lever.
 
