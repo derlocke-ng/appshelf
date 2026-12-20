@@ -1,4 +1,4 @@
-project('gearlever',
+project('appshelf',
           version: '1.0.0',
     meson_version: '>= 1.0.0',
   default_options: [ 'warning_level=2',

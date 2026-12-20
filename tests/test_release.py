@@ -22,7 +22,7 @@ class ReleaseTests(unittest.TestCase):
         self.enterContext(chdir(root))
         self.enterContext(patch.dict(os.environ, {'RUNNER_TEMP': root, 'GITHUB_OUTPUT': 'output'}, clear=True))
         self.git = self.enterContext(patch('subprocess.check_output', return_value=''))
-        MESON.write_text("project('gearlever', version: '1.2.3', meson_version: '>= 1.0.0')")
+        MESON.write_text("project('appshelf', version: '1.2.3', meson_version: '>= 1.0.0')")
         METAINFO.parent.mkdir()
         METAINFO.write_text('''<component>
     <releases>

@@ -14,6 +14,7 @@ on:
         default: build
         options:
           - build
+          - build-gnome-51
           - preview-patch
           - release-patch
           - release-minor
@@ -56,7 +57,7 @@ jobs:
           RELEASE_NOTES: ${{ inputs.notes }}
         run: |
           case "$OPERATION" in
-            build) bump=none ;;
+            build|build-gnome-51) bump=none ;;
             preview-patch) bump=patch ;;
             release-patch|release-minor|release-major)
               if [[ "$GITHUB_REF" != refs/heads/main ]]; then
@@ -76,21 +77,29 @@ jobs:
           # The published manifest pins a stable release. Build this run's
           # exact tree, including any version bump, in the disposable copy.
           manifest="$RUNNER_TEMP/source/io.github.derlocke_ng.AppShelf.json"
-          jq -e 'select(.modules[-1].name == "appshelf") |
+          jq -e --arg op "$OPERATION" 'select(.modules[-1].name == "appshelf") |
+            if $op == "build-gnome-51" then .["runtime-version"] = "51" else . end |
             .modules[-1].sources = [{"type":"dir","path":"./"}]' "$manifest" > "$manifest.tmp"
           mv "$manifest.tmp" "$manifest"
+          runtime=$(jq -er '.["runtime-version"] | select(test("^[0-9]+$"))' "$manifest")
+          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
+          echo "GNOME runtime $runtime" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Install Flatpak Builder and GNOME 50
+      - name: Install Flatpak Builder and the selected GNOME runtime and SDK
+        env:
+          RUNTIME: ${{ steps.version.outputs.runtime }}
         run: |
           sudo apt-get install -y --no-install-recommends \
             flatpak flatpak-builder squashfs-tools dbus-daemon elfutils librsvg2-common
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user --noninteractive --no-related flathub org.gnome.Platform//50 org.gnome.Sdk//50
+          flatpak install --user --noninteractive --no-related flathub "org.gnome.Platform//$RUNTIME" "org.gnome.Sdk//$RUNTIME"
 
       - name: Build and checksum the Flatpak
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          RUNTIME: ${{ steps.version.outputs.runtime }}
         run: |
           cd "$RUNNER_TEMP"
           flatpak-builder --user --disable-rofiles-fuse --default-branch=stable --repo=repo \
@@ -102,10 +111,14 @@ jobs:
 
           # The GUI tests run the checkout. Also verify the packaged code and version.
           files="$(flatpak info --user --show-location io.github.derlocke_ng.AppShelf)/files"
+          flatpak info --user --show-runtime io.github.derlocke_ng.AppShelf | grep -Fx "org.gnome.Platform/x86_64/$RUNTIME"
           grep -Fx "VERSION = '$VERSION'" "$files/bin/appshelf"
-          diff -qr -x gearlever.in -x __pycache__ source/src "$files/share/gearlever/gearlever"
-          test -s "$files/share/gearlever/gearlever.gresource"
+          grep -Fx "pkgdatadir = '/app/share/appshelf'" "$files/bin/appshelf"
+          diff -qr -x gearlever.in -x __pycache__ source/src "$files/share/appshelf/gearlever"
+          test -s "$files/share/appshelf/gearlever.gresource"
           test -s "$files/share/glib-2.0/schemas/gschemas.compiled"
+          dbus-run-session -- flatpak run --user --sandbox --unshare=network io.github.derlocke_ng.AppShelf --help \
+            | grep -F 'Usage: flatpak run io.github.derlocke_ng.AppShelf'
 
       - name: Verify the networking libraries inside the Flatpak
         run: |
@@ -137,7 +150,7 @@ jobs:
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: AppShelf-x86_64
+          name: AppShelf-x86_64${{ inputs.operation == 'build-gnome-51' && '-gnome51' || '' }}
           path: |
             ${{ runner.temp }}/appshelf-*.flatpak
             ${{ runner.temp }}/appshelf-*.flatpak.sha256

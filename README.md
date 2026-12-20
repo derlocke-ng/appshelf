@@ -33,6 +33,8 @@ flatpak run io.github.derlocke_ng.AppShelf
 
 For future releases, download the new files, substitute the new version above and repeat the checksum and bundle installation steps. The GitHub bundle does not set up an automatic update source for AppShelf itself.
 
+The same Flatpak works on GNOME 50 and GNOME 51 desktops. The GNOME 50 runtime provides the libraries inside the Flatpak. It can coexist with other runtime versions.
+
 Our goal is to publish AppShelf on [Flathub](https://flathub.org/) so you can install it and get updates through your software center. AppShelf isn’t listed there yet.
 
 The [build workflow](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml) builds and tests an x86-64 Flatpak on pushes to `main` and pull requests. Choose a successful run on `main` and download the AppShelf artifact for a test build. The archive includes the Flatpak and a SHA-256 checksum.
@@ -83,13 +85,16 @@ Run [the isolated test suite](tests/README.md) with `tests/run-ui-tests.sh`. It 
 
 ## Releases and dependency checks
 
-The repository manifest pins AppShelf to a stable commit. For development builds and releases, GitHub Actions uses the checked-out source in a temporary copy of the manifest and verifies the packaged code and version. Update the stable pin separately when you want local manifest builds to use a newer release.
+The last module in the [Flatpak manifest](io.github.derlocke_ng.AppShelf.json) pins AppShelf to a stable commit. That commit’s [meson.build](meson.build) sets the app version. The manifest’s `runtime-version` selects the GNOME libraries.
+
+For development builds and releases, GitHub Actions uses the checked-out source in a temporary copy of the manifest and verifies the packaged code and version. Update the stable pin separately when you want local manifest builds to use a newer release.
 
 To publish, open [Build and release AppShelf](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml), choose **Run workflow** on `main`, then select an operation.
 
 | Operation | Result |
 | --- | --- |
 | `build` | Test the current version and upload an artifact. This is the default. |
+| `build-gnome-51` | Build and test the same source with the GNOME 51 runtime and SDK. This manual check leaves the stable manifest and releases unchanged. |
 | `preview-patch` | Build and test the next patch version without updating the repository or publishing. |
 | `release-patch` | Publish a fix, for example 0.1.1 → 0.1.2. |
 | `release-minor` | Publish new features, for example 0.1.1 → 0.2.0. |
