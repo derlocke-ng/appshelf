@@ -13,6 +13,12 @@ AppShelf is an independent fork of [Gear Lever](https://github.com/mijorus/gearl
   <a href="docs/appshelf-updates.png"><img src="docs/appshelf-updates.png" width="32%" alt="Update queue showing completed and pending apps"></a>
 </p>
 
+## Get AppShelf
+
+Our goal is to publish AppShelf on [Flathub](https://flathub.org/) so you can install it and get updates through your software center. AppShelf isn’t listed there yet.
+
+The [build workflow](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml) builds and tests an x86-64 Flatpak on pushes to `main` and pull requests. Choose a successful run on `main` and download the AppShelf artifact for a test build. The archive includes the Flatpak and a SHA-256 checksum.
+
 ## Add an AppImage
 
 Drag a file onto AppShelf, choose **Open**, or use **Open from URL** with a direct link to an AppImage. A release page won't work. Prefer HTTPS and download only from publishers you trust.
@@ -29,12 +35,6 @@ AppShelf reads embedded update information when available. You can also configur
 
 AppShelf reuses GitHub release information for ten minutes while open. If GitHub limits requests, AppShelf shows when you can try again. Other update sources still work.
 
-## Get AppShelf
-
-The [build workflow](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml) builds and tests an x86-64 Flatpak on pushes to `main` and pull requests. Choose a successful run on `main` and download the AppShelf artifact for a test build. The archive includes the Flatpak and a SHA-256 checksum.
-
-[GitHub releases](https://github.com/derlocke-ng/appshelf/releases) are published only when a maintainer pushes a matching version tag such as `v0.1.1`. Versions marked as development in the app metadata are published as pre-releases.
-
 ## Build from source
 
 AppShelf uses Python, GTK 4 and libadwaita. Install Git, Flatpak and Flatpak Builder, then install the GNOME 50 runtime and SDK. The commands below assume Flathub is configured.
@@ -47,13 +47,15 @@ flatpak-builder --user --install --force-clean build/ io.github.derlocke_ng.AppS
 flatpak run io.github.derlocke_ng.AppShelf
 ```
 
-The included manifest is for local development. AppShelf has its own Flatpak ID, preferences and update sources. You can keep Gear Lever installed. Both apps can change the same AppImages and launchers, so let one finish before using the other to update the same file.
+AppShelf has its own Flatpak ID, preferences and update sources. You can keep Gear Lever installed. Both apps can change the same AppImages and launchers, so let one finish before using the other to update the same file.
 
 **Permissions.** AppShelf uses the network for downloads and update checks. The local Flatpak has read and write access to host files and the shared temporary directory. It can run host commands through the Flatpak service to launch apps, detect running processes and refresh desktop entries.
 
 ## Testing
 
 Run [the isolated test suite](tests/README.md) with `tests/run-ui-tests.sh`. It uses temporary AppImages, a private display and a local HTTP server.
+
+The build workflow publishes [GitHub releases](https://github.com/derlocke-ng/appshelf/releases) only when a maintainer pushes a matching version tag such as `v0.1.1`. Versions marked as development in the app metadata are published as pre-releases. The included manifest is for development and GitHub builds.
 
 ## Support AppShelf
 
