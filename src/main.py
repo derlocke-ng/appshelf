@@ -104,13 +104,17 @@ class GearleverApplication(Adw.Application):
         about = Adw.AboutDialog(
             application_name='AppShelf',
             version=self.version,
-            developers=['AppShelf contributors', 'Lorenzo Paderi (Gear Lever)'],
+            developer_name=_('AppShelf contributors'),
+            developers=['derlocke-ng', _('AppShelf contributors'), 'Lorenzo Paderi (Gear Lever)'],
             copyright='2024 Lorenzo Paderi',
             application_icon=APP_ID,
-            comments=_('A local fork of Gear Lever 4.6.2.'),
+            comments=_('Based on Gear Lever 4.6.2 by Lorenzo Paderi and the Gear Lever contributors.'),
+            website='https://github.com/derlocke-ng/appshelf',
+            issue_url='https://github.com/derlocke-ng/appshelf/issues',
             license_type=Gtk.License.GPL_3_0,
         )
 
+        about.add_link(_('Gear Lever source code'), 'https://github.com/mijorus/gearlever/tree/4.6.2')
         about.set_translator_credits(_("translator_credits"))
         if self.win:
             about.present(self.win)

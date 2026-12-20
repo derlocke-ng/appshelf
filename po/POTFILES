@@ -1,5 +1,6 @@
 data/io.github.derlocke_ng.AppShelf.desktop.in
 data/io.github.derlocke_ng.AppShelf.gschema.xml
+data/io.github.derlocke_ng.AppShelf.metainfo.xml.in
 src/main.py
 src/AppDetails.py
 src/GearleverWindow.py

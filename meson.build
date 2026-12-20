@@ -15,6 +15,8 @@ subdir('data')
 subdir('src')
 subdir('po')
 
+install_data('COPYING', install_dir: join_paths(get_option('datadir'), 'licenses', 'io.github.derlocke_ng.AppShelf'))
+
 gnome.post_install(
   glib_compile_schemas: true,
   gtk_update_icon_cache: true,

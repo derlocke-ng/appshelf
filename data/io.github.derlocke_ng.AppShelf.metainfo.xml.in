@@ -3,20 +3,49 @@
     <id>io.github.derlocke_ng.AppShelf</id>
     <launchable type="desktop-id">io.github.derlocke_ng.AppShelf.desktop</launchable>
     <name>AppShelf</name>
-    <summary>Manage, download and update AppImages</summary>
-    <url type="homepage">https://github.com/mijorus/gearlever</url>
+    <summary>Organize and update your AppImages</summary>
+    <url type="homepage">https://github.com/derlocke-ng/appshelf</url>
+    <url type="bugtracker">https://github.com/derlocke-ng/appshelf/issues</url>
+    <url type="vcs-browser">https://github.com/derlocke-ng/appshelf</url>
     <metadata_license>CC0-1.0</metadata_license>
     <project_license>GPL-3.0-or-later</project_license>
     <developer id="io.github.derlocke_ng">
         <name translatable="no">AppShelf contributors</name>
     </developer>
+    <branding>
+        <color type="primary" scheme_preference="light">#e6e9ff</color>
+        <color type="primary" scheme_preference="dark">#18235a</color>
+    </branding>
     <description>
-        <p>AppShelf is a local fork of Gear Lever. Open an AppImage from disk or a direct link, review it and add it to your app menu.</p>
-        <p>Update one app or queue several. You can browse other apps or close the window while the updates finish.</p>
+        <p>Keep your AppImages in one folder and launch them from your desktop’s app menu. Open a file or paste a direct download link, then review the AppImage before adding it.</p>
+        <p>Check for updates across your collection and update one app or several at once. You can browse other apps while downloads run, close the window and return to check progress.</p>
+        <p>AppShelf is an independent fork of Gear Lever by Lorenzo Paderi and the Gear Lever contributors.</p>
     </description>
+    <screenshots>
+        <screenshot type="default">
+            <image>https://raw.githubusercontent.com/derlocke-ng/appshelf/74e25e457395fedfbe375c44fe51f307034786e6/docs/appshelf-background.png</image>
+            <caption>Browse installed apps while updates run in the background</caption>
+        </screenshot>
+        <screenshot>
+            <image>https://raw.githubusercontent.com/derlocke-ng/appshelf/74e25e457395fedfbe375c44fe51f307034786e6/docs/appshelf-url.png</image>
+            <caption>Download an AppImage from a direct link</caption>
+        </screenshot>
+        <screenshot>
+            <image>https://raw.githubusercontent.com/derlocke-ng/appshelf/74e25e457395fedfbe375c44fe51f307034786e6/docs/appshelf-updates.png</image>
+            <caption>See which updates have finished and which are still queued</caption>
+        </screenshot>
+    </screenshots>
     <releases>
-        <release type="development" version="0.1.1" date="2026-12-20"/>
-        <release type="development" version="0.1.0" date="2026-12-20"/>
+        <release type="development" version="0.1.1" date="2026-12-20">
+            <description>
+                <p>Repeated update checks reuse GitHub release information for ten minutes. When GitHub limits requests, you can see when to try again and continue updating apps from other sources.</p>
+            </description>
+        </release>
+        <release type="development" version="0.1.0" date="2026-12-20">
+            <description>
+                <p>Open AppImages from direct links and queue updates that keep running when you leave the details page or close the window.</p>
+            </description>
+        </release>
     </releases>
     <content_rating type="oars-1.1"/>
 </component>

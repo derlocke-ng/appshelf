@@ -818,7 +818,7 @@ class AppDetails(Gtk.ScrolledWindow):
             launcher.launch()
 
     def on_update_url_info_btn_clicked(self, widget):
-        url = 'https://gearlever.mijorus.it/docs/overview'
+        url = 'https://gearlever.mijorus.it/docs/overview/'
         launcher = Gtk.UriLauncher.new(url)
         launcher.launch()
 
@@ -899,7 +899,7 @@ class AppDetails(Gtk.ScrolledWindow):
         row_btn = Gtk.Button(
             icon_name='gl-info-symbolic', 
             valign=Gtk.Align.CENTER, 
-            tooltip_text=_('How it works'),
+            tooltip_text=_('Open Gear Lever’s update documentation'),
         )
 
         row_btn.connect('clicked', self.on_update_url_info_btn_clicked)

@@ -1,8 +1,12 @@
 #!/bin/sh
-# Requires the Gear Lever Flatpak and squashfs-tools. The installed application
-# supplies the runtime and dependencies only. Test the Python/UI files here.
+# The installed Flatpak supplies the runtime and dependencies only.
+# Test the Python/UI files in this checkout.
 set -eu
 cd "$(dirname "$0")/.."
+runtime=io.github.derlocke_ng.AppShelf
+if ! flatpak info "$runtime" >/dev/null 2>&1; then
+    runtime=it.mijorus.gearlever
+fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 
@@ -37,7 +41,7 @@ done
 # No access to the user's apps, display, session bus or external network.
 # Broadway gives GTK a private display without requiring an X server.
 flatpak run --sandbox --die-with-parent --unshare=network --command=sh --filesystem="$stage:ro" \
-    --cwd="$stage" it.mijorus.gearlever -ec '
+    --cwd="$stage" "$runtime" -ec '
     HOME=$(mktemp -d)
     export HOME GEARLEVER_TEST_HOME="$HOME" GSETTINGS_SCHEMA_DIR="$HOME"
     export XDG_RUNTIME_DIR="$HOME" XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"

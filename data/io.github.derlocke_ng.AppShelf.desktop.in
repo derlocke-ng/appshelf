@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=AppShelf
-Comment=Manage, download and update AppImages
+Comment=Organize and update your AppImages
 Exec=appshelf %U
 Icon=io.github.derlocke_ng.AppShelf
 Terminal=false

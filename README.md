@@ -1,49 +1,60 @@
-# AppShelf
+<p align="center">
+  <img src="data/icons/hicolor/scalable/apps/io.github.derlocke_ng.AppShelf.svg" width="104" alt="">
+</p>
 
-AppShelf is a local fork of [Gear Lever 4.6.2](https://github.com/mijorus/gearlever/tree/4.6.2) for managing AppImages on Linux. It uses Python, GTK 4 and libadwaita.
+<h1 align="center">AppShelf</h1>
+<p align="center">Organize, download and update AppImages on Linux.</p>
 
-## Install the local preview
+AppShelf is an independent fork of [Gear Lever](https://github.com/mijorus/gearlever) by **Lorenzo Paderi** and the [Gear Lever contributors](https://github.com/mijorus/gearlever/graphs/contributors). It adds direct downloads, a shared update queue and background progress.
 
-The x86-64 bundle uses the GNOME 50 runtime. From the directory containing the bundle, run
+<p align="center">
+  <a href="docs/appshelf-background.png"><img src="docs/appshelf-background.png" width="32%" alt="Installed apps with downloads in progress"></a>
+  <a href="docs/appshelf-url.png"><img src="docs/appshelf-url.png" width="32%" alt="Open from URL dialog"></a>
+  <a href="docs/appshelf-updates.png"><img src="docs/appshelf-updates.png" width="32%" alt="Update queue showing completed and pending apps"></a>
+</p>
 
-```sh
-flatpak install --user --bundle appshelf-0.1.1-x86_64.flatpak
-flatpak run io.github.derlocke_ng.AppShelf
-```
+## Add an AppImage
 
-This preview has its own Flatpak ID, preferences and update settings. It does not import Gear Lever’s custom update sources. Both apps can still manage the same AppImages and desktop launchers. Let one finish updating an app before using the other to change it.
+Drag a file onto AppShelf, choose **Open**, or use **Open from URL** with a direct link to an AppImage. A release page won't work. Prefer HTTPS and download only from publishers you trust.
 
-The Flatpak requests the same host filesystem access as Gear Lever to manage AppImages, icons and desktop entries. It uses the Flatpak service to launch apps and refresh the desktop database.
+Review the file and its hashes. Choose **Unlock** to read the app metadata, then **Move to the app menu** to integrate it. Going back discards a pending download. The file format check alone cannot verify the publisher.
 
-## Download an AppImage
+AppShelf reads embedded update information when available. You can also configure an update source in the app’s details. A one-time download link is kept separate from that setting.
 
-Choose **Open from URL**, paste a direct HTTP or HTTPS link and select **Download**. A release page or HTML document will fail validation. Use a trusted source and prefer HTTPS. The file format check cannot establish who published the app.
+## Update your apps
 
-Review the file and its hashes. Choose **Unlock** to read the app metadata, then **Move to the app menu** to integrate it. Going back discards a pending download. The download link is not saved as an update source. Embedded update information and manually configured sources work as before.
-
-[Open from URL](docs/appshelf-url.png)
-
-## Update apps
-
-Use **Check for updates** and **Update all**, or open one app and choose **Update**. The app list stays usable during downloads. Choose **View updates** to check progress or cancel pending work. If an app is running, close it and retry the skipped update.
+- Choose **Check for updates** and **Update all**, or open a single app and choose **Update**. If an app is running, close it and retry the skipped update.
+- Go back to your library while downloads continue. **View updates** reopens the same queue.
+- Close the window to let active updates finish in the background. Reopen AppShelf to see progress, or leave it closed to receive a notification when the queue finishes.
 
 AppShelf reuses GitHub release information for ten minutes while open. If GitHub limits requests, AppShelf shows when you can try again. Other update sources still work.
 
-Closing the window lets the current queue finish in the background. Reopening AppShelf shows the same session. Once the queue finishes with the window hidden, AppShelf sends a desktop notification and exits. Background checks at login remain optional and only report available updates.
+## Build the development preview
 
-[Update queue](docs/appshelf-updates.png) · [Browsing during an update](docs/appshelf-background.png)
-
-## Build from source
-
-With the GNOME 50 SDK and runtime installed, use the Flatpak manifest
+AppShelf uses Python, GTK 4 and libadwaita. Install Git, Flatpak and Flatpak Builder, then install the GNOME 50 runtime and SDK. The commands below assume Flathub is configured.
 
 ```sh
-flatpak-builder --user --force-clean build/ io.github.derlocke_ng.AppShelf.json
-flatpak-builder --run build/ io.github.derlocke_ng.AppShelf.json appshelf
+git clone https://github.com/derlocke-ng/appshelf.git
+cd appshelf
+flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
+flatpak-builder --user --install --force-clean build/ io.github.derlocke_ng.AppShelf.json
+flatpak run io.github.derlocke_ng.AppShelf
 ```
 
-Run `tests/run-ui-tests.sh` for the isolated updater and URL tests. See [test setup](tests/README.md) for dependencies and isolation details.
+The included manifest is for local development. AppShelf has its own Flatpak ID, preferences and update sources. You can keep Gear Lever installed. Both apps can change the same AppImages and launchers, so let one finish before using the other to update the same file.
+
+**Permissions.** AppShelf uses the network for downloads and update checks. The local Flatpak has read and write access to host files and the shared temporary directory. It can run host commands through the Flatpak service to launch apps, detect running processes and refresh desktop entries.
+
+## Testing and support
+
+Run [the isolated test suite](tests/README.md) with `tests/run-ui-tests.sh`. It uses temporary AppImages, a private display and a local HTTP server.
+
+Please [report AppShelf issues here](https://github.com/derlocke-ng/appshelf/issues). Include your AppShelf version, Linux distribution and steps to reproduce the problem. Remove personal paths and private download links from any logs you share.
 
 ## Credits and license
 
-Based on Gear Lever by Lorenzo Paderi and its contributors. The original source and changes are available under the [GNU General Public License](COPYING), version 3 or later.
+AppShelf builds on [Gear Lever 4.6.2](https://github.com/mijorus/gearlever/tree/4.6.2). Thank you to [Lorenzo Paderi (mijorus)](https://github.com/mijorus), the developers, translators, designers and testers who made Gear Lever possible. The original Git history, copyright notices and translator credits are preserved. You can [support Lorenzo’s work on Gear Lever](https://ko-fi.com/mijorus).
+
+[derlocke-ng](https://github.com/derlocke-ng) maintains this fork independently. The [GNU General Public License, version 3 or later](COPYING) applies to AppShelf and its changes to Gear Lever.
+
+AI assistance was used extensively for the AppShelf changes, including URL import, update handling, tests, branding, local packaging, metadata and documentation. The screenshots show the running application with sample data.
