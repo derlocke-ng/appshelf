@@ -77,7 +77,23 @@ The development build compiles 7-Zip, DwarFS and the SquashFS extractor from pin
 
 Run [the isolated test suite](tests/README.md) with `tests/run-ui-tests.sh`. It uses temporary AppImages, a private display and a local HTTP server.
 
-The build workflow publishes [GitHub releases](https://github.com/derlocke-ng/appshelf/releases) only when a maintainer pushes a matching version tag such as `v0.1.1`. Versions marked as development in the app metadata are published as pre-releases. The included manifest is for development and GitHub builds.
+## Releases and dependency checks
+
+The development manifest builds the checked-out source. GitHub Actions compares the packaged code and version with the source it tested. There is no AppShelf commit hash to update.
+
+To publish, open [Build and release AppShelf](https://github.com/derlocke-ng/appshelf/actions/workflows/release.yml), choose **Run workflow** on `main`, then select an operation.
+
+| Operation | Result |
+| --- | --- |
+| `build` | Test the current version and upload an artifact. This is the default. |
+| `preview-patch` | Build and test the next patch version without updating the repository or publishing. |
+| `release-patch` | Publish a fix, for example 0.1.1 → 0.1.2. |
+| `release-minor` | Publish new features, for example 0.1.1 → 0.2.0. |
+| `release-major` | Publish a major change, for example 0.1.1 → 1.0.0. |
+
+Add release notes or leave the field blank to use recent commit subjects. The workflow updates Meson, AppStream and the installation instructions. After the build and tests pass, it commits the version, tags that commit and publishes the Flatpak and checksum. If `main` changes during the build, start a new run. Pushing a matching version tag manually also remains supported.
+
+[Check AppShelf dependencies](https://github.com/derlocke-ng/appshelf/actions/workflows/dependencies.yml) compares pinned Python packages, native sources and GitHub Actions with their latest stable versions on the first of each month. The scheduled job maintains one issue assigned to the repository owner. An unchanged report stays quiet. Major changes are highlighted. A manual run only shows a summary. Updating dependencies and checksums remains a separate decision.
 
 ## Support AppShelf
 

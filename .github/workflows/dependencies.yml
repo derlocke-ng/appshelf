@@ -1,0 +1,55 @@
+name: Check AppShelf dependencies
+
+on:
+  schedule:
+    - cron: '23 8 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      report: ${{ steps.check.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read stable versions and compare with the packaged sources
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-packaging
+          /usr/bin/python3 -B build-aux/check_updates.py report.md
+          if [[ -s report.md ]]; then
+            cat report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'All tracked dependencies are current.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "report=ok:$(base64 -w0 report.md)" >> "$GITHUB_OUTPUT"
+
+  notify:
+    if: github.event_name == 'schedule' && github.repository == 'derlocke-ng/appshelf'
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    concurrency: appshelf-dependency-report
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep one issue and notify only on changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.check.outputs.report }}
+        run: |
+          [[ "$REPORT" == ok:* ]]
+          printf '%s' "${REPORT#ok:}" | base64 --decode > report.md
+          bash build-aux/report-updates.sh report.md

@@ -7,6 +7,21 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Build, preview the next patch, or publish from main
+        type: choice
+        default: build
+        options:
+          - build
+          - preview-patch
+          - release-patch
+          - release-minor
+          - release-major
+      notes:
+        description: Optional release notes (defaults to changes since the last version)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -16,36 +31,51 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
+      tree: ${{ steps.version.outputs.tree }}
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
-      - name: Check the version and release notes
-        id: version
-        shell: python
+      - name: Test release and dependency tooling
         run: |
-          import os, re
-          from pathlib import Path
-          from xml.etree import ElementTree
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-packaging
+          python3 -B -m unittest discover -s tests -p test_release.py -v
+          /usr/bin/python3 -B -m unittest discover -s tests -p test_check_updates.py -v
 
-          version = re.search(r"version:\s*'(\d+\.\d+\.\d+)'", Path("meson.build").read_text())[1]
-          release = ElementTree.parse("data/io.github.derlocke_ng.AppShelf.metainfo.xml.in").find("releases/release")
-          if release.get("version") != version:
-              raise SystemExit("The latest AppStream release must match meson.build")
-          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != "v" + version:
-              raise SystemExit("The tag must match v" + version)
-          notes = ["".join(p.itertext()) for p in release.findall("description/p")]
-          notes.append("[Installation instructions and permissions](https://github.com/derlocke-ng/appshelf#get-appshelf)")
-          Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text("\n\n".join(notes) + "\n")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"version={version}", file=out)
-              print("prerelease=" + str(release.get("type") == "development").lower(), file=out)
+      - name: Prepare the exact source tree to build
+        id: version
+        env:
+          OPERATION: ${{ inputs.operation || 'build' }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          case "$OPERATION" in
+            build) bump=none ;;
+            preview-patch) bump=patch ;;
+            release-patch|release-minor|release-major)
+              if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+                echo "Only main can publish a release."
+                exit 1
+              fi
+              bump="${OPERATION#release-}" ;;
+            *) exit 1 ;;
+          esac
+          python3 -B build-aux/release.py --bump "$bump"
+          git add -- meson.build data/io.github.derlocke_ng.AppShelf.metainfo.xml.in README.md
+          tree=$(git write-tree)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          git diff --cached --binary > "$RUNNER_TEMP/release.patch"
+          mkdir "$RUNNER_TEMP/source"
+          git archive "$tree" | tar -xf - -C "$RUNNER_TEMP/source"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install Flatpak Builder and GNOME 50
         run: |
-          sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             flatpak flatpak-builder squashfs-tools dbus-daemon elfutils librsvg2-common
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -55,8 +85,6 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          mkdir "$RUNNER_TEMP/source"
-          git archive HEAD | tar -xf - -C "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP"
           flatpak-builder --user --disable-rofiles-fuse --default-branch=stable --repo=repo \
             build source/io.github.derlocke_ng.AppShelf.json
@@ -64,6 +92,13 @@ jobs:
           flatpak build-bundle repo "$bundle" io.github.derlocke_ng.AppShelf stable
           sha256sum "$bundle" > "$bundle.sha256"
           flatpak install --user --noninteractive --bundle "./$bundle"
+
+          # The GUI tests run the checkout. Also verify the packaged code and version.
+          files="$(flatpak info --user --show-location io.github.derlocke_ng.AppShelf)/files"
+          grep -Fx "VERSION = '$VERSION'" "$files/bin/appshelf"
+          diff -qr -x gearlever.in -x __pycache__ source/src "$files/share/gearlever/gearlever"
+          test -s "$files/share/gearlever/gearlever.gresource"
+          test -s "$files/share/glib-2.0/schemas/gschemas.compiled"
 
       - name: Run isolated extraction, update and import tests
         run: |
@@ -76,6 +111,7 @@ jobs:
           dbus-run-session -- tests/run-ui-tests.sh
 
       - name: Upload the tested Flatpak
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AppShelf-x86_64
@@ -83,25 +119,34 @@ jobs:
             ${{ runner.temp }}/appshelf-*.flatpak
             ${{ runner.temp }}/appshelf-*.flatpak.sha256
             ${{ runner.temp }}/release-notes.md
+            ${{ runner.temp }}/release.patch
           if-no-files-found: error
           retention-days: 14
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+       startsWith(inputs.operation, 'release-'))
     needs: build
     runs-on: ubuntu-24.04
+    concurrency: appshelf-publish
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: AppShelf-x86_64
-      - name: Publish the tested bundle for the existing tag
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/tested
+      - name: Publish the tested version
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
-        run: |
-          sha256sum --check appshelf-*.flatpak.sha256
-          gh release create "$GITHUB_REF_NAME" appshelf-*.flatpak appshelf-*.flatpak.sha256 \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "AppShelf $GITHUB_REF_NAME" \
-            --prerelease="$PRERELEASE" --notes-file release-notes.md
+          TESTED_TREE: ${{ needs.build.outputs.tree }}
+        run: bash build-aux/publish.sh "$RUNNER_TEMP/tested"
