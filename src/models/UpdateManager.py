@@ -1,3 +1,4 @@
+import atexit
 import os
 import platform
 import re
@@ -8,8 +9,9 @@ from threading import Event
 from typing import TYPE_CHECKING, Optional, Callable
 
 import requests
+from gi.repository import GLib
 
-from ..lib.constants import TMP_DIR
+from ..lib.constants import APP_NAME
 from ..lib.ini_config import Config
 from .Models import DownloadInterruptedException
 
@@ -30,7 +32,9 @@ class UpdateManager(ABC):
 
     def __init__(self, el, embedded: Optional[str]=None) -> None:
         self.el = el
-        self.download_folder = os.path.join(TMP_DIR, 'downloads')
+        # A preview can be launched on the host. Flatpak's private /tmp is
+        # invisible there and may be too small for a large AppImage update.
+        self.download_folder = os.path.join(GLib.get_user_cache_dir(), APP_NAME, 'downloads')
         self.embedded = embedded
         self._cancelled = Event()
         self._download_path = None
@@ -38,6 +42,7 @@ class UpdateManager(ABC):
     def cleanup(self):
         if self._download_path:
             self._download_path.unlink(missing_ok=True)
+            atexit.unregister(self._download_path.unlink)
             self._download_path = None
         self._cancelled.clear()
 
@@ -51,11 +56,14 @@ class UpdateManager(ABC):
 
     def _save_download(self, chunks, total_size, status_update_cb):
         self._check_cancelled()
-        os.makedirs(self.download_folder, exist_ok=True)
+        os.makedirs(self.download_folder, mode=0o700, exist_ok=True)
         downloaded = 0
         last_percent = 0
         file = tempfile.NamedTemporaryFile(dir=self.download_folder, suffix='.appimage', delete=False)
         self._download_path = Path(file.name)
+        # A cancelled preview can still be waiting for network data when
+        # the GUI exits, before the download thread gets to clean up.
+        atexit.register(self._download_path.unlink, missing_ok=True)
         try:
             with file:
                 for chunk in chunks:
@@ -76,8 +84,7 @@ class UpdateManager(ABC):
             self._check_cancelled()
             return file.name
         except Exception:
-            self._download_path.unlink(missing_ok=True)
-            self._download_path = None
+            self.cleanup()
             raise
 
     def _download_url(self, url, status_update_cb):

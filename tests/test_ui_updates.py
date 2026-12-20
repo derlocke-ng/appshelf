@@ -249,26 +249,40 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(installed.read_bytes(), original)
         self.assertEqual(self.versions(), {'Alpha': '1.0', 'Beta': '1.0'})
 
-    def test_preview_discarded_on_back(self):
+    def open_url_preview(self):
         self.server.resume.set()
         self.click(self.win.open_url_button)
         importer = self.win.url_import
         importer.entry.set_text(f'{self.url}/Alpha-1.0.AppImage')
         self.click(importer.download_button)
         self.wait_for(self.details.window_banner.get_revealed, 'source verification')
-        path = Path(self.details.app_list_element.file_path)
+        return Path(self.details.app_list_element.file_path)
+
+    def test_preview_discarded_on_back(self):
+        path = self.open_url_preview()
         self.assertTrue(path.exists())
         self.click(self.win.left_button)
         self.assertFalse(path.exists())
         self.assertEqual(self.versions(), {})
 
+    def test_launch_before_install_uses_host_visible_cache(self):
+        path = self.open_url_preview()
+        self.details.window_banner.emit('button-clicked')
+        self.wait_for(lambda: self.details.title.get_text() == 'Alpha', 'preview metadata')
+        with patch.object(terminal, 'host_threaded_sh') as launch:
+            self.click(self.details.secondary_action_button)
+            launch.assert_called_once()
+            self.assertIn(str(path), launch.call_args.args[0])
+        self.assertTrue(path.is_relative_to(GLib.get_user_cache_dir()))
+        self.assertEqual(path.parent.stat().st_mode & 0o077, 0)
+        self.assertTrue(os.access(path, os.X_OK))
+        self.assertEqual(path.read_bytes(), Path('releases/Alpha-1.0.AppImage').read_bytes())
+        self.assertEqual(self.versions(), {})
+        self.click(self.win.left_button)
+        self.assertFalse(path.exists())
+
     def test_url_import_requires_unlock_and_confirmation(self):
-        self.server.resume.set()
-        importer = self.win.url_import
-        self.click(self.win.open_url_button)
-        importer.entry.set_text(f'{self.url}/Alpha-1.0.AppImage')
-        self.click(importer.download_button)
-        self.wait_for(self.details.window_banner.get_revealed, 'source verification')
+        path = self.open_url_preview()
         self.assertFalse(self.details.app_list_element.trusted)
         self.assertFalse(self.details.primary_action_button.is_sensitive())
         self.details.window_banner.emit('button-clicked')
@@ -276,6 +290,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.versions(), {})
         self.click(self.details.primary_action_button)
         self.wait_for(lambda: self.details.update_url_group is not None, 'integration')
+        self.assertFalse(path.exists())
         self.assertEqual(self.versions(), {'Alpha': '1.0'})
         self.assertEqual(self.server.downloads, ['/Alpha-1.0.AppImage'])
 
