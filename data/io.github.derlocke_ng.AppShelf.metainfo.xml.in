@@ -36,6 +36,11 @@
         </screenshot>
     </screenshots>
     <releases>
+        <release type="stable" version="1.0.0" date="2026-12-20">
+            <description>
+                <p>AppShelf 1.0.0 improves release matching across GitHub, GitLab, Codeberg and Forgejo, including CPU architecture and filenames with different AppImage extensions. Updates and metadata reloads keep your launch options and update sources. The app also avoids duplicate entries for the same file and handles unavailable desktop notifications.</p>
+            </description>
+        </release>
         <release type="stable" version="0.1.2" date="2026-12-20">
             <description>
                 <p>AppShelf now stores temporary AppImage downloads in its own cache and cleans up unfinished previews when you quit. The Flatpak no longer requests access to the shared temporary directory. This release also updates the networking libraries and certificate bundle, and builds the 7-Zip and DwarFS tools from source.</p>
